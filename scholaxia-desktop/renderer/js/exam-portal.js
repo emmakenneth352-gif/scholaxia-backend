@@ -254,7 +254,24 @@
     localStorage.removeItem(TK); localStorage.removeItem(TU);
     S.token = null; S.me = null; location.reload();
   }
-  window.examLogout = logout;
+  /* Exam lockdown: while a paper is running the student cannot log out or
+     walk away from it. The only way out is Submit (or the server timing the
+     paper out), matching the CBT rules the school sets. */
+  window.examLogout = function () {
+    if (R && !R.submitting) {
+      toast("⚠️ You cannot log out during an examination. Submit your paper first.");
+      return;
+    }
+    logout();
+  };
+  function guardExamUnload(e) {
+    if (!R || R.submitting) return;
+    persistAttempt();
+    e.preventDefault();
+    e.returnValue = "Your examination is still in progress. Leaving now ends this session.";
+    return e.returnValue;
+  }
+  window.addEventListener("beforeunload", guardExamUnload);
 
   /* ── AUTO LOGOUT after submit (§24): one student per device at a time.
         On submission the device is SEALED — the student sees the completion
@@ -573,8 +590,8 @@
     if (!R.exam.allow_flagging) $("flagBtn").style.display = "none";
     buildPalette();
     renderQ();
+    R.submitting = false;
     tick(); clearInterval(R._th); R._th = setInterval(tick, 1000);
-    window.addEventListener("beforeunload", persistAttempt);
   }
   function tick() {
     if (!R) return;
@@ -670,6 +687,9 @@
   }
   function doSubmit(auto) {
     var examId = R.pkgExamId;
+    // Mark the paper as handed in BEFORE the network call so the unload guard
+    // and the auto-logout after submission are not blocked by the lockdown.
+    R.submitting = true;
     var payload = {
       attempt_id: R.attemptId,
       is_auto_submit: !!auto,
@@ -811,6 +831,11 @@
   }
   function answeredCount() { return R ? R.questions.filter(function (q) { return R.answers[q.id]; }).length : 0; }
   window.goHome = function () {
+    if (R && !R.submitting) {
+      toast("⚠️ Your examination is in progress — submit it before leaving.");
+      openSummary();
+      return;
+    }
     if (R) { clearInterval(R._th); persistAttempt(); }
     R = null;
     $("exam").classList.add("hidden");

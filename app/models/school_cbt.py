@@ -261,6 +261,10 @@ class SchoolExamAccessCode(Base):
     # the student. False (and NULL, for rows issued before this column) means
     # the registration is still waiting in Pending Approvals.
     is_approved: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    # ONE active exam session per student. Every login writes a fresh id here
+    # and the id travels inside the exam token, so a second device signing in
+    # with the same slip immediately invalidates the first device's token.
+    active_session: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (

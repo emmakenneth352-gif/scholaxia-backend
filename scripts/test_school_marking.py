@@ -171,7 +171,9 @@ async def submit_and_score(exam_id, attempt_id, tok, db, student_id=None):
     rows = staff["results"]
     if student_id:
         rows = [r for r in rows if float(r.get("percentage") or 0) >= 0 and True] or rows
-    row = rows[0]
+    # Results are oldest → newest. A retake adds its own row (the original is
+    # kept), so the sitting that was just submitted is the LAST row.
+    row = rows[-1]
     return res, row
 
 
@@ -361,6 +363,9 @@ async def main():
         print("\n-- F. grant retake and re-sit --")
         await scbt.grant_retake(exA["id"], scbt.RetakeIn(student_ids=[STUDENT_IDS[0]]),
                                 STAFF, admin_user_ctx, db)
+        # One live session per student: the logins for exams C/D/E replaced
+        # tokA, so take the account back before sitting the retake.
+        tokA, _ = await student_token(exA["id"], db)
         mine = await scbt.student_my_exams(credentials=tokA, db=db)
         rowA_exam = next(e for e in mine["exams"] if e["id"] == exA["id"])
         check("F retake exam is open again", rowA_exam["status"] == "Open", str(rowA_exam)[:200])
@@ -376,10 +381,12 @@ async def main():
         check("F retake marked on its own answers (20/20)", resF["summary"]["correct"] == 20, str(resF["summary"]))
         check("F retake percentage 100", rowF["percentage"] == 100.0, str(rowF.get("percentage")))
         staffF = await scbt.exam_results(exA["id"], STAFF, admin_user_ctx, db)
-        check("F one result row for the student (retake replaced it)",
-              len(staffF["results"]) == 1, str(len(staffF["results"])))
-        check("F retake result is the visible one",
-              staffF["results"][0]["final_score"] == 100.0, str(staffF["results"][0])[:200])
+        check("F original + retake kept as separate rows",
+              len(staffF["results"]) == 2, str(len(staffF["results"])))
+        retake_row = next((r for r in staffF["results"] if r.get("is_retake")), None)
+        check("F retake row is marked and scores 100",
+              bool(retake_row) and retake_row["final_score"] == 100.0,
+              str(staffF["results"])[:300])
 
     print(f"\n==== RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:

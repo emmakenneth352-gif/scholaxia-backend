@@ -120,6 +120,7 @@ TABLES = [
     "school_exams", "school_exam_questions", "school_exam_assignments",
     "school_exam_access_codes", "school_exam_attempts", "school_exam_answers",
     "school_exam_downloads", "school_exam_sync_logs", "school_exam_results",
+    "school_exam_candidates",
 ]
 
 
@@ -340,6 +341,9 @@ async def main():
         fresh_login = await scbt.student_exam_login(
             scbt.StudentLoginIn(reg_number=reg1, access_code=reset["access_code"]), db)
         check("fresh code logs in", bool(fresh_login["access_token"]))
+        # One live session per student: this login replaced the earlier token,
+        # so later checks must use the new one.
+        tok = creds(fresh_login["access_token"])
         try:
             await scbt.student_exam_login(scbt.StudentLoginIn(reg_number=reg1, access_code=code1), db)
             check("old code dead after reset", False, "no exception")
@@ -440,7 +444,7 @@ async def main():
         check("save applied duration + display count",
               maths.duration_minutes == 45 and maths.questions_to_display == 2 and maths.is_published,
               f"dur={maths.duration_minutes} disp={maths.questions_to_display}")
-        cl = await scbt.clear_schedule("SS2", staff_school, admin_user, db)
+        cl = await scbt.clear_schedule("SS2", False, staff_school, admin_user, db)
         check("clear keeps exams with submissions", cl["removed"] == 0, str(cl))
 
         print("\n── 9h. Class spacing + publish fills a 0-question exam ──")

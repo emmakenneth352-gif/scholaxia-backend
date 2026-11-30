@@ -341,6 +341,50 @@ def _exam_questions_available(exam: SchoolExam, questions: list[SchoolExamQuesti
     return qs
 
 
+def _repair_paper_order(
+    exam: SchoolExam,
+    questions: list[SchoolExamQuestion],
+    stored_order: list | None,
+    stored_options: dict | None,
+) -> tuple[list[str], dict]:
+    """Keep a sitting's stored paper valid after the exam's questions change.
+
+    Re-uploading questions or re-scheduling an exam replaces the exam question
+    rows. An attempt/download made before that still points at the OLD ids, so
+    its paper came back EMPTY (blank question panel + endless palette dots) or
+    graded only the handful of ids that survived — which is how different
+    students ended up with inflated 48/49/50 marks in the same exam.
+
+    Existing (still valid) ids keep their order. Any slot lost to a replaced
+    question is filled from the exam's current paper so the student still sits
+    the number of questions the exam promises.
+    """
+    by_id = {str(q.id): q for q in questions}
+    pool = _paper_order(exam, list(questions))
+    chosen: list[str] = []
+    seen: set[str] = set()
+    for qid in stored_order or []:
+        key = str(qid)
+        if key in by_id and key not in seen:
+            chosen.append(key)
+            seen.add(key)
+    if not chosen:
+        chosen = list(pool)
+        seen = set(chosen)
+    elif len(chosen) < len(pool):
+        for qid in pool:
+            if len(chosen) >= len(pool):
+                break
+            if qid not in seen:
+                chosen.append(qid)
+                seen.add(qid)
+    options = dict(stored_options or {})
+    missing = [by_id[qid] for qid in chosen if qid not in options]
+    if missing:
+        options.update(_make_option_order(missing, exam.randomize_options))
+    return chosen, options
+
+
 def _paper_order(exam: SchoolExam, questions: list[SchoolExamQuestion]) -> list[str]:
     """§9/§10 — build ONE student's paper order.
 
@@ -3554,6 +3598,10 @@ class RegistrationEditIn(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     class_name: Optional[str] = Field(default=None, min_length=1, max_length=40)
     email: Optional[str] = Field(default=None, max_length=255)
+    # Subjects picked (or missed) at registration. Sent as the FULL list; the
+    # school can add the subject a student forgot and it is attached to that
+    # subject's scheduled papers straight away.
+    subjects: Optional[list[str]] = None
 
 
 @router.patch("/registrations/{student_id}")
@@ -3580,8 +3628,85 @@ async def registration_edit(
         p = (await db.execute(select(StudentProfile).where(StudentProfile.user_id == u.id))).scalar_one_or_none()
         if p:
             p.education_level = payload.class_name.strip().upper()
+    attached = 0
+    subjects_out: list[str] | None = None
+    if payload.subjects is not None:
+        # Normalise the list (trim, case-insensitive dedupe) and keep "ALL".
+        subjects_out = []
+        for raw in payload.subjects:
+            name = str(raw or "").strip()
+            if name and name.upper() not in {s.upper() for s in subjects_out}:
+                subjects_out.append(name[:120])
+        # ONE slip per student: every credential row carries the same list.
+        codes = (
+            await db.execute(
+                select(SchoolExamAccessCode).where(SchoolExamAccessCode.student_id == u.id)
+            )
+        ).scalars().all()
+        for c in codes:
+            c.requested_subjects = json.dumps(subjects_out)
+        # The school-office candidate record (when one exists) uses the same list.
+        from app.models.school_office import SchoolExamCandidate
+
+        cand = (
+            await db.execute(
+                select(SchoolExamCandidate).where(
+                    SchoolExamCandidate.user_id == u.id,
+                    SchoolExamCandidate.school_id == sid,
+                )
+            )
+        ).scalars().first()
+        if cand is not None:
+            cand.subjects = subjects_out
+        # Attach the student to papers of the newly added subjects even when
+        # they were already approved — otherwise a missed subject would only
+        # appear after the whole class was re-approved.
+        prof = (
+            await db.execute(select(StudentProfile).where(StudentProfile.user_id == u.id))
+        ).scalar_one_or_none()
+        cls = (getattr(prof, "education_level", None) or "") if prof else ""
+        if cls:
+            wants_all = not subjects_out or any(s.upper() == "ALL" for s in subjects_out)
+            wanted = {s.lower() for s in subjects_out} - {"all"}
+            exams = (
+                await db.execute(
+                    select(SchoolExam).where(
+                        SchoolExam.school_id == sid,
+                        func.upper(func.replace(SchoolExam.class_name, " ", ""))
+                        == normalize_class_name(cls),
+                    )
+                )
+            ).scalars().all()
+            for ex in exams:
+                if not wants_all and (ex.subject or "").lower() not in wanted:
+                    continue
+                has = (
+                    await db.execute(
+                        select(SchoolExamAssignment.id).where(
+                            SchoolExamAssignment.exam_id == ex.id,
+                            SchoolExamAssignment.student_id == u.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if has is None:
+                    db.add(
+                        SchoolExamAssignment(
+                            school_id=sid,
+                            exam_id=ex.id,
+                            student_id=u.id,
+                            class_name=(ex.class_name or "").upper(),
+                            subject=ex.subject,
+                        )
+                    )
+                    await db.flush()
+                    attached += 1
+                await _ensure_access_codes(db, ex)
     await db.flush()
-    return {"updated": True, "full_name": u.full_name}
+    return {
+        "updated": True,
+        "full_name": u.full_name,
+        **({"subjects": subjects_out, "exams_attached": attached} if subjects_out is not None else {}),
+    }
 
 
 async def _picked_subjects_map(db: AsyncSession, school_id: UUID) -> dict[str, list[str]]:
@@ -4191,6 +4316,8 @@ async def exam_results(
             {
                 "student_id": str(user.id),
                 "student_name": user.full_name,
+                "class_name": exam.class_name,
+                "subject": exam.subject,
                 "reg_number": reg_by_student.get(str(user.id), ""),
                 "total_questions": res.total_questions,
                 "questions_answered": res.questions_answered,
@@ -4449,6 +4576,17 @@ async def student_exam_login(
     # Success — reset the failure counter.
     row.failed_attempts = 0
     await db.flush()
+    # ONE device at a time (owner report: two students could sit the same
+    # account together). Every login stamps a fresh session id on ALL of this
+    # student's credential rows and the token carries it; any older token then
+    # fails _exam_student, so the first device is signed out immediately.
+    session_id = secrets.token_hex(16)
+    await db.execute(
+        SchoolExamAccessCode.__table__.update()
+        .where(SchoolExamAccessCode.student_id == student.id)
+        .values(active_session=session_id)
+    )
+    await db.flush()
     # Exam-scoped token (independent of the main app's token_version so a
     # school-student logout never invalidates a downloaded offline exam).
     from jose import jwt as _jwt
@@ -4462,6 +4600,7 @@ async def student_exam_login(
             "type": "access",
             "sv": -1,
             "scope": "school_exam",
+            "jti": session_id,
         },
         _settings.SECRET_KEY,
         algorithm=_settings.ALGORITHM,
@@ -4490,6 +4629,26 @@ async def _exam_student(db: AsyncSession, credentials) -> tuple[User, SchoolExam
     user = (await db.execute(select(User).where(User.id == UUID(payload["sub"])))).scalar_one_or_none()
     if not user or not user.is_active or user.role != UserRole.student:
         raise HTTPException(status_code=401, detail="Not authorized")
+    # Single active session: a newer login on another device replaces the id,
+    # so this (older) token is no longer the account's live session. Tokens
+    # minted before this rule carry no jti and keep working until they expire.
+    tok_session = payload.get("jti")
+    if tok_session:
+        live = (
+            await db.execute(
+                select(SchoolExamAccessCode.id)
+                .where(
+                    SchoolExamAccessCode.student_id == user.id,
+                    SchoolExamAccessCode.active_session == tok_session,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if live is None:
+            raise HTTPException(
+                status_code=401,
+                detail="This account was signed in on another device. Log in again here to take it back.",
+            )
     rows = (
         await db.execute(
             select(SchoolExamAccessCode)
@@ -4704,12 +4863,20 @@ async def download_exam(
             )
         )
     ).scalar_one_or_none()
-    if exists:
-        # Re-download returns the SAME mapping as the first download.
-        dl_order = exists.question_order or dl_order
-        dl_options = exists.option_order or dl_options
+    # Re-download returns the SAME mapping as the first download, repaired
+    # against the exam's current questions so a re-uploaded paper never hands
+    # the device an empty or short package.
+    dl_order, dl_options = _repair_paper_order(
+        exam, list(qs), (exists.question_order if exists else None) or dl_order,
+        (exists.option_order if exists else None) or dl_options,
+    )
     # Emit the package in the student's stored order with positional labels.
     ordered = [by_id[i] for i in dl_order if i in by_id]
+    if not ordered:
+        raise HTTPException(
+            status_code=409,
+            detail="This examination has no questions yet — contact your school exam officer",
+        )
     package["questions"] = [
         {
             "id": str(q.id),
@@ -4741,9 +4908,13 @@ async def download_exam(
             )
         )
         await _sync_log(db, exam, user.id, "exam_downloaded", detail={"checksum": final_checksum})
-    elif exists.checksum != final_checksum:
-        # Self-heal rows written by the older order-only hash.
-        exists.checksum = final_checksum
+    else:
+        # Keep the repaired paper on the receipt: the next start/sync reuses it.
+        exists.question_order = dl_order
+        exists.option_order = dl_options
+        if exists.checksum != final_checksum:
+            # Self-heal rows written by the older order-only hash.
+            exists.checksum = final_checksum
     await db.flush()
     return package
 
@@ -4923,20 +5094,25 @@ async def start_attempt(
         )
     ).scalar_one_or_none()
     # §10 — per-attempt mapping: reuse the DOWNLOADED mapping when one exists
-    # (offline copy ≡ marking key); otherwise randomize fresh.
+    # (offline copy ≡ marking key); otherwise randomize fresh. A stored order
+    # whose question ids were replaced is repaired instead of silently grading
+    # a smaller paper (that bug produced blank papers and inflated marks).
+    if not attempt.question_order and dl_rec and dl_rec.question_order:
+        attempt.question_order = list(dl_rec.question_order)
+        attempt.option_order = dict(dl_rec.option_order or {})
     if not attempt.question_order:
-        if dl_rec and dl_rec.question_order:
-            attempt.question_order = list(dl_rec.question_order)
-            attempt.option_order = dict(dl_rec.option_order or {})
-        else:
-            order = _paper_order(exam, list(qs))
-            attempt.question_order = order
-            attempt.option_order = _make_option_order(
-                [by_id[i] for i in order if i in by_id], exam.randomize_options
-            )
-        await db.flush()
+        attempt.question_order = _paper_order(exam, list(qs))
+    attempt.question_order, attempt.option_order = _repair_paper_order(
+        exam, list(qs), attempt.question_order, attempt.option_order
+    )
+    await db.flush()
 
     ordered = [by_id[i] for i in attempt.question_order if i in by_id]
+    if not ordered:
+        raise HTTPException(
+            status_code=409,
+            detail="This examination has no questions available yet — contact your school exam officer",
+        )
     answers = {
         str(a.exam_question_id): {"answer": a.answer, "is_flagged": bool(a.is_flagged)}
         for a in (
@@ -5099,7 +5275,15 @@ async def submit_attempt(
     # 40 and any unseen question counted as wrong.
     by_id = {str(q.id): q for q in qs_all}
     if attempt.question_order:
-        qs = [by_id[i] for i in attempt.question_order if i in by_id]
+        # The paper this attempt received may reference questions that were
+        # re-uploaded since. Repair it against the current paper so marking
+        # never falls back to a subset (inflated 48/49/50) or zero questions.
+        order, opt_order = _repair_paper_order(
+            exam, list(qs_all), attempt.question_order, attempt.option_order
+        )
+        attempt.question_order = order
+        attempt.option_order = opt_order
+        qs = [by_id[i] for i in order if i in by_id]
     else:
         qs = _exam_questions_available(exam, list(qs_all))
     ans_rows = (
@@ -5337,15 +5521,14 @@ async def offline_sync(
                 started_at=started,
                 deadline_at=deadline,
             )
-            # Offline copy ≡ marking key: reuse the downloaded mapping.
-            order_off = list(dl_rec.question_order or _paper_order(exam, list(qs_off)))
-            attempt.question_order = order_off
-            attempt.option_order = dict(
-                dl_rec.option_order
-                or _make_option_order(
-                    [by_off[i] for i in order_off if i in by_off], exam.randomize_options
-                )
+            # Offline copy ≡ marking key: reuse the downloaded mapping, repaired
+            # against the current paper (re-uploads replace question ids).
+            order_off, opt_off = _repair_paper_order(
+                exam, list(qs_off), dl_rec.question_order or _paper_order(exam, list(qs_off)),
+                dl_rec.option_order,
             )
+            attempt.question_order = order_off
+            attempt.option_order = opt_off
             db.add(attempt)
             await db.flush()
             if code and not code.is_used:
@@ -5445,6 +5628,8 @@ async def student_results(
                 "final_score": r.final_score,
                 "percentage": r.percentage,
                 "grade": r.grade,
+                "is_retake": bool(getattr(r, "is_retake", False)),
+                "attempt_no": int(getattr(r, "attempt_no", 1) or 1),
                 "date": r.created_at.isoformat() if r.created_at else None,
             }
             for r, exam in rows

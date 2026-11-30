@@ -2464,8 +2464,45 @@ tr:last-child td{border-bottom:none}
         '<div style="max-height:420px;overflow:auto">' + tbl(["#", "Question", "Topic", "Difficulty", "Answer", ""], rows) + '</div>',
         '<button class="btn ghost" onclick="closeModal()">Close</button>' +
         '<button class="btn ghost" onclick="clearBankQs(\'' + id + '\',\'' + esc(d.bank.name).replace(/'/g, "") + '\')">🧹 Clear all</button>' +
+        '<button class="btn ghost" onclick="bankUploadFile(\'' + id + '\')">📄 Upload file</button>' +
         '<button class="btn" onclick="closeModal();addBankQ(\'' + id + '\',\'\')">➕ Add questions</button>', true);
     }).catch(toastErr);
+  };
+  /* Upload a whole question paper into ONE class + subject bank (.csv, .json,
+     .xlsx or .pdf). Uses /banks/import, which appends to the existing bank and
+     reports how many questions still need an answer key. */
+  window.bankUploadFile = function (bankId) {
+    var bank = (window.__banks || []).filter(function (b) { return b.id === bankId; })[0] || {};
+    openModal("📄 Upload questions — " + esc(bank.subject || "Subject") + " " + esc(bank.class_name || ""),
+      '<div class="row" style="border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;margin-bottom:10px">' +
+      '<div style="font-size:28px">☁️</div><strong>Choose the question file</strong><br/>' +
+      '<input class="f-in" id="bupFile" type="file" accept=".csv,.json,.xlsx,.pdf" style="margin-top:10px" /></div>' +
+      '<p class="mhint">CSV columns: <code>question_text,option_a,option_b,option_c,option_d,correct_option,topic,marks</code>. ' +
+      'Excel and PDF papers are accepted too; questions without a key are saved and flagged for you to fix.</p>' +
+      '<div class="form-grid"><div><label class="f-label">Topic (optional)</label><input class="f-in" id="bupTopic" placeholder="e.g. The Nigerian Civil War" /></div>' +
+      '<div><label class="f-label">Marks per question</label><input class="f-in" id="bupMarks" type="number" min="1" value="1" /></div></div>' +
+      '<p class="mhint">These questions go into <b>' + esc(bank.subject || "") + '</b> · <b>' + esc(bank.class_name || "") + '</b>.</p>' +
+      '<div class="merr"></div>',
+      '<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="bupGo">⬆ Upload questions</button>');
+    $("bupGo").addEventListener("click", function () {
+      var f = $("bupFile").files[0];
+      if (!f) return mErr("Choose a question file first.");
+      if (!bank.class_name || !bank.subject) return mErr("This bank has no class or subject — pick it from the bank list first.");
+      var fd = new FormData();
+      fd.append("file", f);
+      fd.append("class_name", bank.class_name);
+      fd.append("subject", bank.subject);
+      if (bank.name) fd.append("name", bank.name);
+      var topic = ($("bupTopic").value || "").trim();
+      if (topic) fd.append("topic", topic);
+      fd.append("marks", $("bupMarks").value || "1");
+      busy($("bupGo"), true);
+      cbtApi("/banks/import", { method: "POST", form: fd }).then(function (res) {
+        closeModal();
+        toast("✅ " + (res.added || 0) + " question(s) uploaded" + (res.flagged ? " · " + res.flagged + " need an answer key" : ""));
+        openBank(bankId);
+      }).catch(function (e) { busy($("bupGo"), false, "⬆ Upload questions"); mErr(errText(e)); });
+    });
   };
   /* Password gate — deletes/clears require the staff member's LOGIN password.
      Edit only asks "are you sure". */
@@ -2839,18 +2876,27 @@ tr:last-child td{border-bottom:none}
   };
   window.regEdit = function (id) {
     var s = regById(id); if (!s) return;
+    var currentSubs = (s.requested_subjects && s.requested_subjects.length)
+      ? s.requested_subjects
+      : (s.subjects || []);
     openModal("✏️ Edit student information",
       '<label class="f-label">Full name</label><input class="f-in" id="reName" value="' + esc(s.full_name) + '" />' +
       '<label class="f-label" style="margin-top:10px">Class</label><input class="f-in" id="reCls" value="' + esc(s.class_name || "") + '" />' +
       '<label class="f-label" style="margin-top:10px">Email</label><input class="f-in" id="reMail" value="' + esc(s.email || "") + '" />' +
+      '<label class="f-label" style="margin-top:10px">Subjects (comma-separated)</label>' +
+      '<input class="f-in" id="reSubs" value="' + esc(currentSubs.join(", ")) + '" placeholder="e.g. English Language, Mathematics, History" />' +
+      '<p class="mhint" style="margin-top:6px">A subject missed at registration can be added here. It is saved on the student\'s slip and attached to that subject\'s scheduled exam straight away.</p>' +
       '<div class="merr"></div>',
       '<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="reGo">Save changes</button>');
     $("reGo").addEventListener("click", function () {
       var nm = $("reName").value.trim();
       if (!nm) return mErr("Enter the student's full name.");
+      var subs = ($("reSubs").value || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
       busy($("reGo"), true);
-      cbtApi("/registrations/" + id, { method: "PATCH", body: { full_name: nm, class_name: $("reCls").value.trim() || null, email: $("reMail").value.trim() || null } }).then(function () {
-        closeModal(); toast("Student updated"); regRefresh();
+      cbtApi("/registrations/" + id, { method: "PATCH", body: { full_name: nm, class_name: $("reCls").value.trim() || null, email: $("reMail").value.trim() || null, subjects: subs } }).then(function (d) {
+        closeModal();
+        toast("Student updated" + (d && d.exams_attached ? " — attached to " + d.exams_attached + " exam(s)" : ""));
+        regRefresh();
       }).catch(function (e) { busy($("reGo"), false, "Save changes"); mErr(errText(e)); });
     });
   };
@@ -3687,13 +3733,32 @@ tr:last-child td{border-bottom:none}
     window.__rvExam = examId;
     cbtApi("/exams/" + examId + "/results").then(function (d) {
       window.__rvData = d;
-      var rows = (d.results || []).map(function (r, i) {
-        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.student_name) + '</strong>' + (r.is_retake ? ' <span class="pill warn">Retake</span>' : '') + '</td><td><code>' + esc(r.reg_number || "—") + '</code></td><td>' + r.total_questions + '</td><td><strong style="color:var(--ok)">' + r.correct_answers + '</strong></td><td><strong>' + r.final_score + ' / ' + r.total_mark + '</strong></td><td>' + r.percentage + '%</td><td><span class="pill ' + (r.percentage >= 50 ? "ok" : "bad") + '">' + esc(r.grade || "—") + '</span></td><td>' + dt(r.submitted_at) + '</td>' +
+      var all = d.results || [];
+      // A retake is its OWN sitting. Keep the original mark in the exam result
+      // sheet and show retakes in a separate table so a teacher can see both
+      // scores and decide which one counts, instead of the retake silently
+      // replacing (or hiding behind) the first result.
+      var originals = all.filter(function (r) { return !r.is_retake; });
+      var retakes = all.filter(function (r) { return !!r.is_retake; });
+      if (!originals.length) originals = all.slice();
+      var rows = originals.map(function (r, i) {
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.student_name) + '</strong></td><td><code>' + esc(r.reg_number || "—") + '</code></td><td>' + r.total_questions + '</td><td><strong style="color:var(--ok)">' + r.correct_answers + '</strong></td><td><strong>' + r.final_score + ' / ' + r.total_mark + '</strong></td><td>' + r.percentage + '%</td><td><span class="pill ' + (r.percentage >= 50 ? "ok" : "bad") + '">' + esc(r.grade || "—") + '</span></td><td>' + dt(r.submitted_at) + '</td>' +
           '<td><button class="btn sm ghost" onclick="grantRetake(\'' + esc(r.student_id) + '\',\'' + esc(r.student_name).replace(/'/g, "") + '\')">↻ Grant Retake</button></td></tr>';
       });
+      var ex = d.exam || {};
+      var retakeTable = '<div class="panel" style="margin-top:16px"><h3>🔄 Retake Results <span class="pill warn">' + retakes.length + '</span></h3>' +
+        '<p class="mhint" style="margin-bottom:10px">Retake sittings are kept separate from the first result above. Original marks are never overwritten.</p>' +
+        (retakes.length ? tbl(["Name", "Class", "Subject", "Result", "Date / time"], retakes.map(function (r) {
+          return '<tr><td><strong>' + esc(r.student_name) + '</strong><br/><code>' + esc(r.reg_number || "—") + '</code></td>' +
+            '<td>' + esc(ex.class_name || "—") + '</td>' +
+            '<td><span class="pill blue">' + esc(ex.subject || "—") + '</span></td>' +
+            '<td><strong>' + r.final_score + ' / ' + r.total_mark + '</strong> <span class="pill ' + (r.percentage >= 50 ? "ok" : "bad") + '">' + esc(r.grade || "—") + '</span> <span class="muted">(' + r.percentage + '%)</span></td>' +
+            '<td>' + dt(r.submitted_at) + '</td></tr>';
+        })) : '<div class="empty">No retake sittings recorded for this exam.</div>') + '</div>';
       var box = $("rvTbl");
       if (box) box.innerHTML = (rows.length ? tbl(["S/N", "Student Name", "Reg Number", "Total Questions", "Correct Answers", "Total Score", "Percentage", "Grade", "Submitted", "Actions"], rows)
         : '<div class="empty">No submissions for this exam yet.</div>') +
+        retakeTable +
         '<p class="mhint" style="margin-top:12px">🎯 Percentage = (Correct Answers ÷ Total Questions) × 100 · Total Score = that percentage of the exam\'s Total Mark' + ((d.exam && d.exam.total_mark) ? ' (' + d.exam.total_mark + ')' : '') + '. Set the Total Mark yourself on the Exam Schedule tab.</p>';
       var pub = $("rvPublish");
       if (pub && d.exam) pub.innerHTML = d.exam.results_published ? "🙈 Unpublish results" : "📢 Publish results to students";
@@ -3706,11 +3771,21 @@ tr:last-child td{border-bottom:none}
     var d = window.__rvData;
     if (!d || !(d.results || []).length) return toastErr("Open an exam with submissions first, then print.");
     var ex = d.exam || {};
-    var rows = (d.results || []).map(function (r, i) {
-      return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.student_name) + (r.is_retake ? " (retake)" : "") + '</td><td>' + esc(r.reg_number || "—") + '</td>' +
-        '<td>' + esc(ex.class_name || "") + '</td><td>' + esc(ex.subject || "") + '</td><td>' + r.total_questions + '</td><td>' + r.correct_answers + '</td><td><strong>' + r.final_score + ' / ' + r.total_mark + '</strong></td>' +
-        '<td>' + r.percentage + '%</td><td>' + esc(r.grade || "—") + '</td><td>' + dOnly(r.submitted_at) + '</td></tr>';
-    }).join("");
+    var rowsAll = d.results || [];
+    var firstRows = rowsAll.filter(function (r) { return !r.is_retake; });
+    var retakeRows = rowsAll.filter(function (r) { return !!r.is_retake; });
+    if (!firstRows.length) firstRows = rowsAll.slice();
+    function printRows(list, tag) {
+      return list.map(function (r, i) {
+        return '<tr><td>' + (i + 1) + '</td><td>' + esc(r.student_name) + (tag || (r.is_retake ? " (retake)" : "")) + '</td><td>' + esc(r.reg_number || "—") + '</td>' +
+          '<td>' + esc(ex.class_name || "") + '</td><td>' + esc(ex.subject || "") + '</td><td>' + r.total_questions + '</td><td>' + r.correct_answers + '</td><td><strong>' + r.final_score + ' / ' + r.total_mark + '</strong></td>' +
+          '<td>' + r.percentage + '%</td><td>' + esc(r.grade || "—") + '</td><td>' + dOnly(r.submitted_at) + '</td></tr>';
+      }).join("");
+    }
+    var rows = printRows(firstRows);
+    var retakeBlock = retakeRows.length
+      ? '<h2 style="margin-top:16px">Retake Results</h2><table><thead><tr><th>S/N</th><th>Name</th><th>Reg Number</th><th>Class</th><th>Subject</th><th>Questions</th><th>Correct</th><th>Result</th><th>%</th><th>Grade</th><th>Date</th></tr></thead><tbody>' + printRows(retakeRows, " (retake)") + '</tbody></table>'
+      : "";
     var css = '@page{size:A4 landscape;margin:10mm}' +
       'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0}' +
       'h2{font-size:18px;margin:0 0 2px}p.sub{color:#555;font-size:12px;margin:0 0 12px}' +
@@ -3721,7 +3796,7 @@ tr:last-child td{border-bottom:none}
       '<h2>' + esc(ex.title || "Exam results") + '</h2>' +
       '<p class="sub">' + esc((typeof S !== "undefined" && S.school && S.school.name) || "Scholaxia") + ' · Class: ' + esc(ex.class_name || "—") + ' · Subject: ' + esc(ex.subject || "—") + ' · ' + (d.results || []).length + ' student(s)</p>' +
       '<table><thead><tr><th>S/N</th><th>Student</th><th>Reg Number</th><th>Class</th><th>Subject</th><th>Questions</th><th>Correct</th><th>Score</th><th>%</th><th>Grade</th><th>Date</th></tr></thead><tbody>' +
-      rows + '</tbody></table>', css);
+      rows + '</tbody></table>' + retakeBlock, css);
   };
   window.publishResults = function () {
     var examId = window.__rvExam; if (!examId) return;
