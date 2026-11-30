@@ -57,6 +57,20 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
 
+  /* Maths symbols: an uploaded paper stores its maths as text ("x^{2}",
+     "x^2", "a_1"), so draw the power/subscript instead of leaving a flat
+     digit beside the letter — otherwise x² reads as x2 and students get it
+     wrong. Everything is escaped first, so only <sup>/<sub> we add are markup. */
+  var mathHtml = function (s) {
+    return esc(s)
+      .replace(/([A-Za-z0-9)\]])\^\{([^}]{1,30})\}/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^\(([^)]{1,30})\)/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^([0-9A-Za-z+\-\u2212]{1,3})(?![0-9A-Za-z])/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\_\{([^}]{1,30})\}/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_\(([^)]{1,30})\)/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_([0-9A-Za-z]{1,3})(?![0-9A-Za-z])/g, "$1<sub>$2</sub>");
+  };
+
   function toast(msg) { var t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(function () { t.style.display = "none"; }, 3200); }
   function detailOf(d) {
     if (!d) return null;
@@ -644,14 +658,14 @@
   function renderQ() {
     var q = R.questions[R.idx];
     $("qNum").textContent = "Question " + (R.idx + 1) + " of " + R.questions.length;
-    $("qText").textContent = q.question_text;
+    $("qText").innerHTML = mathHtml(q.question_text);
     $("flagBtn").classList.toggle("on", !!R.flags[q.id]);
     $("flagBtn").innerHTML = R.flags[q.id] ? "⚑ Flagged ✓" : "⚑ Flag Question";
     $("btnPrev").style.display = R.exam.allow_previous === false && R.idx === 0 ? "none" : "";
     $("qOpts").innerHTML = (q.options || []).map(function (o) {
       var sel = R.answers[q.id] === o.label;
       return '<div class="opt' + (sel ? " sel" : "") + '" onclick="pick(\'' + o.label + '\')">' +
-        '<span class="radio"></span><span class="ol">' + esc(o.label) + "</span><span>" + esc(o.text) + "</span></div>";
+        '<span class="radio"></span><span class="ol">' + esc(o.label) + "</span><span>" + mathHtml(o.text) + "</span></div>";
     }).join("");
     buildPalette();
   }

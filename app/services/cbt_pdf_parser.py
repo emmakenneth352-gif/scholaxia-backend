@@ -109,6 +109,62 @@ def _omml_text(el: ElementTree.Element) -> str:
     return "".join(_omml_text(c) for c in el)
 
 
+# Word stores an "Insert > Symbol" character (√, ×, ÷, ≤ …) as a w:sym
+# element carrying a font + hex code, never as a w:t run — so those symbols
+# used to vanish from the uploaded paper entirely.
+_SYMBOL_CHARS = {
+    0x22: "∀", 0x24: "∃", 0x40: "≅",
+    0x44: "Δ", 0x46: "Φ", 0x47: "Γ", 0x4C: "Λ", 0x50: "Π", 0x51: "Θ",
+    0x53: "Σ", 0x55: "Υ", 0x57: "Ω", 0x58: "Ξ", 0x59: "Ψ",
+    0x61: "α", 0x62: "β", 0x63: "χ", 0x64: "δ", 0x65: "ε", 0x66: "φ",
+    0x67: "γ", 0x68: "η", 0x69: "ι", 0x6B: "κ", 0x6C: "λ", 0x6D: "μ",
+    0x6E: "ν", 0x70: "π", 0x71: "θ", 0x72: "ρ", 0x73: "σ", 0x74: "τ",
+    0x75: "υ", 0x77: "ω", 0x78: "ξ", 0x79: "ψ", 0x7A: "ζ",
+    0xA3: "≤", 0xA5: "∞", 0xAB: "↔", 0xAC: "←", 0xAD: "↑", 0xAE: "→",
+    0xAF: "↓", 0xB0: "°", 0xB1: "±", 0xB3: "≥", 0xB4: "×", 0xB6: "∂",
+    0xB7: "•", 0xB8: "÷", 0xB9: "≠", 0xBA: "≡", 0xBB: "≈", 0xBC: "…",
+    0xC5: "⊕", 0xC6: "∅", 0xC7: "∩", 0xC8: "∪", 0xCE: "∈",
+    0xD6: "√", 0xD7: "⋅", 0xDB: "⇔", 0xDE: "⇒", 0xE5: "∑", 0xF2: "∫",
+}
+
+
+def _sym_char(node: ElementTree.Element, namespace: str) -> str:
+    """The character behind a ``w:sym`` run (e.g. F0D6 → √)."""
+    raw = (node.get(f"{namespace}char") or "").strip().upper()
+    if not raw:
+        return ""
+    try:
+        code = int(raw, 16)
+    except ValueError:
+        return ""
+    # Symbol-font codes arrive as F0xx; the low byte identifies the glyph.
+    return _SYMBOL_CHARS.get(code & 0xFF, "")
+
+
+def _script_marks(paragraph: ElementTree.Element, namespace: str) -> tuple[set, set]:
+    """``w:t`` nodes that Word marked superscript / subscript.
+
+    A teacher who types x then presses the superscript button gets ordinary
+    text runs flagged by ``w:vertAlign`` — read flat, “x²” came through as
+    “x2”, which is exactly the “power brought down and made a number” the
+    school reported.
+    """
+    superscript: set = set()
+    subscript: set = set()
+    for run in paragraph.iter(f"{namespace}r"):
+        props = run.find(f"{namespace}rPr")
+        align = props.find(f"{namespace}vertAlign") if props is not None else None
+        if align is None:
+            continue
+        value = (align.get(f"{namespace}val") or "").lower()
+        target = superscript if value == "superscript" else subscript if value == "subscript" else None
+        if target is None:
+            continue
+        for text in run.iter(f"{namespace}t"):
+            target.add(text)
+    return superscript, subscript
+
+
 def _extract_docx_text(content: bytes) -> str:
     """Read paragraph and table text from an Office Open XML Word file."""
     try:
@@ -128,10 +184,18 @@ def _extract_docx_text(content: bytes) -> str:
     namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     lines: list[str] = []
     for paragraph in root.iter(f"{namespace}p"):
+        sup_marks, sub_marks = _script_marks(paragraph, namespace)
         parts: list[str] = []
         for node in paragraph.iter():
             if node.tag == f"{namespace}t" and node.text:
-                parts.append(node.text)
+                if node in sup_marks:
+                    parts.append("^{" + node.text + "}")
+                elif node in sub_marks:
+                    parts.append("_{" + node.text + "}")
+                else:
+                    parts.append(node.text)
+            elif node.tag == f"{namespace}sym":
+                parts.append(_sym_char(node, namespace))
             elif node.tag == f"{namespace}tab":
                 parts.append("\t")
             elif node.tag == f"{namespace}br":

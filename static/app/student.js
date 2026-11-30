@@ -24,6 +24,20 @@
       .replace(/'/g, "&#39;");
   }
 
+  /* Maths symbols: an uploaded paper stores its maths as text ("x^{2}",
+     "x^2", "a_1"), so draw the power/subscript instead of leaving a flat
+     digit beside the letter — otherwise x² reads as x2. Escaped first, so
+     only the <sup>/<sub> added here are markup. */
+  var mathHtml = function (s) {
+    return esc(s)
+      .replace(/([A-Za-z0-9)\]])\^\{([^}]{1,30})\}/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^\(([^)]{1,30})\)/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^([0-9A-Za-z+\-\u2212]{1,3})(?![0-9A-Za-z])/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\_\{([^}]{1,30})\}/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_\(([^)]{1,30})\)/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_([0-9A-Za-z]{1,3})(?![0-9A-Za-z])/g, "$1<sub>$2</sub>");
+  };
+
   function fmtDate(v) {
     if (!v) return "";
     var d = new Date(v);
@@ -1916,7 +1930,7 @@
       return;
     }
     if (qCount) qCount.textContent = "Question " + (st.index + 1) + " of " + st.questions.length;
-    if (qText) qText.textContent = q.text || q.question_text || "";
+    if (qText) qText.innerHTML = mathHtml(q.text || q.question_text || "");
     var selected = st.answers[q.id];
     var options = q.options || [];
     if (qOpts) {
@@ -1930,7 +1944,7 @@
             '"><span class="opt-key">' +
             esc(opt.key) +
             "</span><span>" +
-            esc(opt.text) +
+            mathHtml(opt.text) +
             "</span></button>"
           );
         })
