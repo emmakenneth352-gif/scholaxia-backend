@@ -16,6 +16,7 @@ keeps scores hidden until the school publishes them (§22).
 """
 import hashlib
 import json
+import logging
 import re
 import secrets
 import string
@@ -54,6 +55,8 @@ from app.models.school_cbt import (
 from app.models.user import User, UserRole, StudentProfile
 from app.models.school_campus import SchoolCampus
 from app.models.school_subjects import LEVEL_CLASSES, normalize_class_name
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/school-cbt",
@@ -361,10 +364,18 @@ def _repair_paper_order(
     """
     by_id = {str(q.id): q for q in questions}
     pool = _paper_order(exam, list(questions))
+    # The stored paper is JSON written by earlier deploys, so its shape cannot
+    # be trusted: an unexpected value here used to raise inside /start and hand
+    # that student a bare 500 while the rest of the class carried on. Anything
+    # unusable simply means "no saved paper" and a fresh one is built.
+    stored = list(stored_order) if isinstance(stored_order, (list, tuple)) else []
     chosen: list[str] = []
     seen: set[str] = set()
-    for qid in stored_order or []:
-        key = str(qid)
+    for qid in stored:
+        try:
+            key = str(qid)
+        except Exception:
+            continue
         if key in by_id and key not in seen:
             chosen.append(key)
             seen.add(key)
@@ -378,10 +389,20 @@ def _repair_paper_order(
             if qid not in seen:
                 chosen.append(qid)
                 seen.add(qid)
-    options = dict(stored_options or {})
+    options: dict = {}
+    if isinstance(stored_options, dict):
+        options = {str(k): v for k, v in stored_options.items()}
+    elif isinstance(stored_options, (list, tuple)):
+        try:
+            options = {str(k): v for k, v in dict(stored_options).items()}
+        except Exception:
+            options = {}
     missing = [by_id[qid] for qid in chosen if qid not in options]
     if missing:
-        options.update(_make_option_order(missing, exam.randomize_options))
+        try:
+            options.update(_make_option_order(missing, exam.randomize_options))
+        except Exception:
+            logger.warning("option order could not be built for exam %s", exam.id)
     return chosen, options
 
 
@@ -4733,6 +4754,19 @@ async def student_my_exams(
                 await db.execute(select(SchoolExamDownload).where(SchoolExamDownload.student_id == user.id))
             ).scalars().all()
         }
+        # One query for every result (newest first) instead of one query per
+        # exam: a whole class refreshing at once multiplied that burst into
+        # pool timeouts, which surfaced as "Request failed (500)" for some
+        # students while the rest loaded fine.
+        results: dict = {}
+        for r in (
+            await db.execute(
+                select(SchoolExamResult)
+                .where(SchoolExamResult.student_id == user.id)
+                .order_by(SchoolExamResult.created_at.desc())
+            )
+        ).scalars().all():
+            results.setdefault(r.exam_id, r)
         qcounts = dict(
             (str(eid), int(c))
             for eid, c in (
@@ -4753,16 +4787,7 @@ async def student_my_exams(
             # exam's scheduled window closes — otherwise "Grant Retake" could
             # never actually be used once the exam day is over.
             window_open = _exam_window_open(e, now) or retake_granted or (e.id in in_progress)
-            res = (
-                await db.execute(
-                    select(SchoolExamResult)
-                    .where(
-                        SchoolExamResult.exam_id == e.id, SchoolExamResult.student_id == user.id
-                    )
-                    .order_by(SchoolExamResult.created_at.desc())
-                    .limit(1)
-                )
-            ).scalars().first()
+            res = results.get(e.id)
             out.append(
                 {
                     "id": str(e.id),
@@ -5099,7 +5124,12 @@ async def start_attempt(
     # a smaller paper (that bug produced blank papers and inflated marks).
     if not attempt.question_order and dl_rec and dl_rec.question_order:
         attempt.question_order = list(dl_rec.question_order)
-        attempt.option_order = dict(dl_rec.option_order or {})
+        # Same untrusted-shape rule as _repair_paper_order: a download row with
+        # a non-dict option order must not 500 this student's paper.
+        attempt.option_order = (
+            {str(k): v for k, v in dl_rec.option_order.items()}
+            if isinstance(dl_rec.option_order, dict) else {}
+        )
     if not attempt.question_order:
         attempt.question_order = _paper_order(exam, list(qs))
     attempt.question_order, attempt.option_order = _repair_paper_order(

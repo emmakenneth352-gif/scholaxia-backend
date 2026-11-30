@@ -9,7 +9,10 @@ engine = create_async_engine(
     echo=settings.DEBUG,
     **({}
        if _IS_SQLITE
-       else {"pool_pre_ping": True, "pool_timeout": 10,
+       # 30s wait (was 10): during a school exam a whole class hits the API at
+       # once, and a short timeout turned that burst into 500s for whichever
+       # students could not get a connection in time.
+       else {"pool_pre_ping": True, "pool_timeout": 30,
              "connect_args": {"timeout": 15, "command_timeout": 45}}),
 )
 AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

@@ -59,6 +59,56 @@ def _extract_pdf_text(content: bytes) -> str:
     return "\n".join(pages)
 
 
+_MATH_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+
+
+def _omml_text(el: ElementTree.Element) -> str:
+    """Linear text for a Word equation (OMML).
+
+    Mathematic symbols typed with Word's equation editor live in ``m:``
+    elements, not in the ``w:t`` runs read below — so every fraction, root and
+    power used to disappear on upload and a maths paper arrived with its
+    symbols missing ("solve 2 + 3x = 0" became "solve 2 + 3x = 0" with the
+    numbers inside the equation gone). Rebuild the equation as plain, readable
+    maths instead: ``(num)/(den)``, ``√(x)``, ``x^2``, ``x_1``.
+    """
+    tag = el.tag
+    if not isinstance(tag, str):
+        return ""
+    if tag == f"{_MATH_NS}t":
+        return el.text or ""
+    if tag == f"{_MATH_NS}f":  # fraction
+        num = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}num"))
+        den = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}den"))
+        return f"({num})/({den})"
+    if tag == f"{_MATH_NS}rad":  # root
+        deg = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}deg"))
+        body = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}e"))
+        return "√" + (f"[{deg}]" if deg.strip() else "") + f"({body})"
+    if tag == f"{_MATH_NS}sSup":  # power
+        base = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}e"))
+        sup = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}sup"))
+        return f"{base}^{sup}" if len(sup) <= 1 else f"{base}^({sup})"
+    if tag == f"{_MATH_NS}sSub":  # subscript
+        base = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}e"))
+        sub = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}sub"))
+        return f"{base}_{sub}" if len(sub) <= 1 else f"{base}_({sub})"
+    if tag == f"{_MATH_NS}sSubSup":  # power and subscript
+        base = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}e"))
+        sub = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}sub"))
+        sup = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}sup"))
+        return f"{base}_{sub}^{sup}"
+    if tag == f"{_MATH_NS}d":  # bracketed group
+        beg = el.find(f"{_MATH_NS}dPr/{_MATH_NS}begChr")
+        end = el.find(f"{_MATH_NS}dPr/{_MATH_NS}endChr")
+        open_chr = (beg.get(f"{_MATH_NS}val") if beg is not None else "(") or ""
+        close_chr = (end.get(f"{_MATH_NS}val") if end is not None else ")") or ""
+        body = "".join(_omml_text(c) for c in el.findall(f"{_MATH_NS}e"))
+        return f"{open_chr}{body}{close_chr}"
+    # Runs, function names, matrices, limits …: keep their content in order.
+    return "".join(_omml_text(c) for c in el)
+
+
 def _extract_docx_text(content: bytes) -> str:
     """Read paragraph and table text from an Office Open XML Word file."""
     try:
@@ -86,6 +136,10 @@ def _extract_docx_text(content: bytes) -> str:
                 parts.append("\t")
             elif node.tag == f"{namespace}br":
                 parts.append("\n")
+            elif node.tag == f"{_MATH_NS}oMath":
+                # Inline equation — its text is NOT in a w:t run, so it must be
+                # rebuilt here or the maths paper loses its symbols.
+                parts.append(_omml_text(node))
         line = "".join(parts).strip()
         if line:
             lines.append(line)
