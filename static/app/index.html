@@ -435,14 +435,15 @@
           <p data-i18n="dl_p">Install the Scholaxia Student app on your PC for live classes, CBT practice, and study tools — same account as the website.</p>
         </div>
         <div class="download-actions">
-          <a class="btn btn-red btn-cta" data-desktop-dl href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.exe" download>
-            Download for Windows
+          <a class="btn btn-red btn-cta" data-desktop-dl href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.zip" download>
+            Download for Windows (.zip)
           </a>
           <p class="download-note">Windows 10/11 · <span data-desktop-ver>v1.0.18</span> · ~77 MB · Includes offline CBT scoring and compact, scrollable tutorial code entry</p>
           <p class="download-note">
-            Chrome may block the installer as “isn’t commonly downloaded” — choose <strong>Keep</strong> / <strong>Download anyway</strong>.
-            If it still won’t download, <a href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.zip" download>get the ZIP instead</a>,
-            extract it, then run the setup file inside.
+            Downloads as a ZIP because Chrome blocks plain .exe installers. Extract it, then run
+            <strong>Scholaxia-Student-Setup-1.0.18.exe</strong> inside. If Windows says “Windows protected your PC”,
+            choose <strong>More info → Run anyway</strong>.
+            Need the raw installer? <a href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.exe" download>Download the .exe here</a>.
           </p>
           <!-- Google Play button -->
           <button class="btn btn-google-play" type="button" onclick="document.getElementById('playStoreModal').showModal()" aria-label="Get it on Google Play">
@@ -474,11 +475,11 @@
         <div class="modal-icon" aria-hidden="true">🖥️</div>
         <h3>Scholaxia Desktop for Windows</h3>
         <p>Live classes, CBT practice, Sia AI tutor and more — installed on your PC. Same account as the website.</p>
-        <a class="btn btn-red" data-desktop-dl href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.exe" download>Download for Windows</a>
+        <a class="btn btn-red" data-desktop-dl href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.zip" download>Download for Windows (.zip)</a>
         <p style="font-size:0.85rem;opacity:0.7;margin-top:0.5rem;">Windows 10/11 · <span data-desktop-ver>v1.0.18</span> · ~77 MB · Includes offline CBT scoring</p>
         <p style="font-size:0.8rem;opacity:0.7;margin-top:0.25rem;">
-          Chrome may block the .exe as “not commonly downloaded” — choose <strong>Keep</strong>, or
-          <a href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.zip" download>download the ZIP</a> and extract it.
+          Downloads as a ZIP — extract it, then run the setup file inside. If Windows says “Windows protected your PC”,
+          choose <strong>More info → Run anyway</strong>. Or <a href="https://scholaxia1.onrender.com/downloads/Scholaxia-Student-Setup-1.0.18.exe" download>get the raw .exe</a> (Chrome may ask you to choose <strong>Keep</strong>).
         </p>
         <button class="modal-close" type="button" onclick="document.getElementById('desktopModal').close()" aria-label="Close">✕</button>
       </div>
@@ -587,7 +588,11 @@
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (d) {
             if (!d || !d.desktop_url) return;
-            document.querySelectorAll("[data-desktop-dl]").forEach(function (a) { a.href = d.desktop_url; });
+            /* Serve the ZIP from this page: Chrome blocks uncommon raw .exe
+               downloads, and the backend builds the ZIP on demand. The .exe
+               link stays for the in-app updater, which uses the API URL. */
+            var zipUrl = d.desktop_url.replace(/\.exe$/i, ".zip");
+            document.querySelectorAll("[data-desktop-dl]").forEach(function (a) { a.href = zipUrl; });
             if (d.desktop_latest_version) {
               var v = "v" + d.desktop_latest_version;
               document.querySelectorAll("[data-desktop-ver]").forEach(function (el) { el.textContent = v; });
