@@ -1802,6 +1802,7 @@
       alert("No questions were found in this exam pack.");
       return;
     }
+    stopExamTimer();
     Exam.current = {
       examId: opts.examId,
       title: opts.title || "Exam",
@@ -1836,6 +1837,14 @@
     startExamTimer();
   }
 
+  /* ONE clock for the whole page, driven by the real time.
+     The interval id used to live on Exam.current: opening a paper replaced
+     that object, so the previous interval was never cleared and the countdown
+     lost a second per callback per clock (double speed). Deriving what is left
+     from the wall clock also keeps the timer honest when the tab is throttled. */
+  var examTimerId = null;
+  var examDeadlineAt = 0;
+
   function startExamTimer() {
     stopExamTimer();
     if (!Exam.current) return;
@@ -1844,16 +1853,17 @@
       var mins = Exam.current.durationMinutes || 180;
       Exam.current.remainingSec = Math.max(60, mins * 60);
     }
+    examDeadlineAt = Date.now() + Exam.current.remainingSec * 1000;
     updateTimerDisplay();
-    Exam.current.timerId = setInterval(function () {
-      if (!Exam.current) return;
-      Exam.current.remainingSec -= 1;
+    examTimerId = setInterval(function () {
+      if (!Exam.current) { stopExamTimer(); return; }
+      var left = Math.max(0, Math.round((examDeadlineAt - Date.now()) / 1000));
+      Exam.current.remainingSec = left;
       updateTimerDisplay();
-      if (Exam.current.remainingSec <= 0) {
+      if (left <= 0) {
         stopExamTimer();
         // Only auto-submit if the student actually entered the paper
         if (Exam.current.awaitingSectionPick) {
-          Exam.current.remainingSec = 0;
           updateTimerDisplay();
           return;
         }
@@ -1863,10 +1873,8 @@
   }
 
   function stopExamTimer() {
-    if (Exam.current && Exam.current.timerId) {
-      clearInterval(Exam.current.timerId);
-      Exam.current.timerId = null;
-    }
+    if (examTimerId) { clearInterval(examTimerId); examTimerId = null; }
+    if (Exam.current) Exam.current.timerId = null;
   }
 
   function updateTimerDisplay() {

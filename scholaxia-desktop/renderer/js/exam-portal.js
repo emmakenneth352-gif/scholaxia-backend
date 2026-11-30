@@ -519,14 +519,21 @@
   /* ══ CBT RUNNER — online and offline share one code path ══ */
   var R = null; // active runner state
 
+  /* A second tap while /start is still loading used to open the same paper
+     twice, leaving two clocks on it (double-speed countdown). */
+  var openingExam = false;
+
   window.openExam = function (examId) {
+    if (openingExam) return;
     var pkg = lsGet(K.pkg(examId));
     if ((!isOnline() || !S.token) && pkg) return openExamOffline(examId);
     if (!isOnline()) { toast("You are offline — only downloaded exams can open."); return; }
+    openingExam = true;
     // Always let the server decide which attempt is live. Resuming from a
     // local cached attempt used to hide a granted retake (the old paper kept
     // reappearing). /start returns the in-progress attempt + saved answers.
     api("/school-cbt/student/exams/" + examId + "/start", { method: "POST" }).then(function (d) {
+      openingExam = false;
       R = {
         attemptId: d.attempt_id,
         exam: d.exam,
@@ -544,7 +551,7 @@
       });
       persistAttempt();
       startRunner();
-    }).catch(function (e) { toast("⚠️ " + e.message); });
+    }).catch(function (e) { openingExam = false; toast("⚠️ " + e.message); });
   };
 
   /* Offline start: run entirely from the downloaded package. The server
@@ -591,17 +598,48 @@
     buildPalette();
     renderQ();
     R.submitting = false;
-    tick(); clearInterval(R._th); R._th = setInterval(tick, 1000);
+    startExamClock();
   }
-  function tick() {
+
+  /* ONE clock for the whole page, driven by the real time.
+     The interval id used to live on the runner (R._th): opening a paper
+     replaced that object, so the previous interval was never cleared and two
+     clocks ate the countdown (double speed). Reading what is left from a
+     wall-clock deadline also keeps the timer honest when the window is
+     throttled or the machine sleeps. */
+  var examClockId = null;
+  var examDeadlineAt = 0;
+
+  function startExamClock() {
+    stopExamClock();
     if (!R) return;
-    R.seconds--;
-    if (R.seconds % 15 === 0) persistAttempt();
-    if (R.seconds <= 0) { R.seconds = 0; clearInterval(R._th); persistAttempt(); toast("Time is up — submitting…"); doSubmit(true); return; }
-    var h = Math.floor(R.seconds / 3600), m = Math.floor((R.seconds % 3600) / 60), s = R.seconds % 60;
+    if (!(R.seconds > 0)) R.seconds = Math.max(60, ((R.exam && R.exam.duration_minutes) || 60) * 60);
+    examDeadlineAt = Date.now() + R.seconds * 1000;
+    renderClock();
+    examClockId = setInterval(renderClock, 1000);
+  }
+
+  function stopExamClock() {
+    if (examClockId) { clearInterval(examClockId); examClockId = null; }
+  }
+
+  function renderClock() {
+    if (!R) { stopExamClock(); return; }
+    var left = Math.max(0, Math.round((examDeadlineAt - Date.now()) / 1000));
+    var prev = R.seconds;
+    R.seconds = left;
+    if (left !== prev && left % 15 === 0) persistAttempt();
+    if (left <= 0) {
+      stopExamClock();
+      persistAttempt();
+      toast("Time is up — submitting…");
+      doSubmit(true);
+      return;
+    }
+    var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
     var p = function (n) { return (n < 10 ? "0" : "") + n; };
     $("timer").textContent = p(h) + ":" + p(m) + ":" + p(s);
-    if (R.seconds === 300) toast("⏰ 5 minutes remaining!");
+    if (left === 300) toast("⏰ 5 minutes remaining!");
   }
   function renderQ() {
     var q = R.questions[R.idx];
@@ -687,6 +725,7 @@
   }
   function doSubmit(auto) {
     var examId = R.pkgExamId;
+    stopExamClock();
     // Mark the paper as handed in BEFORE the network call so the unload guard
     // and the auto-logout after submission are not blocked by the lockdown.
     R.submitting = true;
@@ -716,7 +755,7 @@
     payload.reg_number = (S.me && S.me.reg_number) || "";
     lsSet(K.pend(examId), payload);
     lsSet(K.seal(examId), { at: payload.submitted_at, owner: payload.owner });
-    if (R && R._th) clearInterval(R._th);
+    stopExamClock();
     persistAttempt();
     var b = document.createElement("div"); b.className = "mback"; b.id = "pendModal";
     b.innerHTML = '<div class="mmodal"><h3>Examination Completed</h3>' +
@@ -836,7 +875,8 @@
       openSummary();
       return;
     }
-    if (R) { clearInterval(R._th); persistAttempt(); }
+    stopExamClock();
+    if (R) persistAttempt();
     R = null;
     $("exam").classList.add("hidden");
     $("home").classList.remove("hidden");
