@@ -13,6 +13,7 @@ Access: main admin (any school via school_id), school_admin (own school),
 approved teachers assigned to a school (own school only). One school can
 never see or touch another school's private subjects or banks.
 """
+import re
 from typing import Optional
 from uuid import UUID
 
@@ -32,6 +33,17 @@ from app.models.school_subjects import (
     normalize_class_name,
     normalize_subject_name,
 )
+
+def _shape_key(text: str) -> str:
+    """Question identity that ignores formatting only.
+
+    The old parser stored this maths as "Simplify 91/4 x 271/2" while the Word
+    file now holds "Simplify 9^{1/4} x 27^{1/2}" — the same question, so a
+    re-upload must repair that row instead of adding a second copy. Spaces,
+    brackets and the maths markers are all formatting, so they are dropped.
+    """
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
 
 router = APIRouter(prefix="/school-cbt", tags=["School Uploads"])
 
@@ -524,11 +536,13 @@ async def preview_bank_upload(
         )
     ).scalars().first()
     bank_norms: set[str] = set()
+    bank_shapes: set[str] = set()
     if bank is not None:
         existing = (
             await db.execute(select(SchoolExQuestion.question_text).where(SchoolExQuestion.bank_id == bank.id))
         ).scalars().all()
         bank_norms = {n for n in (normalize_question_text(t) for t in existing) if n}
+        bank_shapes = {s for s in (_shape_key(t) for t in existing) if s}
 
     seen: set[str] = set()
     questions = []
@@ -539,7 +553,9 @@ async def preview_bank_upload(
         q["in_file_duplicate"] = bool(norm and norm in seen)
         if norm:
             seen.add(norm)
-        q["in_bank_duplicate"] = bool(norm and norm in bank_norms)
+        q["in_bank_duplicate"] = bool(
+            (norm and norm in bank_norms) or _shape_key(q.get("question_text")) in bank_shapes
+        )
         q["needs_review"] = bool(q.get("issues")) or q["in_file_duplicate"] or q["in_bank_duplicate"]
         q["is_valid"] = not q.get("issues")
         if q["in_file_duplicate"]:
@@ -648,10 +664,14 @@ async def confirm_bank_upload(
             await db.execute(select(SchoolExQuestion).where(SchoolExQuestion.bank_id == bank.id))
         ).scalars().all()
         by_norm: dict[str, SchoolExQuestion] = {}
+        by_shape: dict[str, SchoolExQuestion] = {}
         for row in bank_rows:
             n = normalize_question_text(row.question_text)
             if n:
                 by_norm.setdefault(n, row)
+            shape = _shape_key(row.question_text)
+            if shape:
+                by_shape.setdefault(shape, row)
 
         inserted = skipped_dup = updated = 0
         touched: list[SchoolExQuestion] = []
@@ -666,6 +686,8 @@ async def confirm_bank_upload(
             if norm:
                 seen_file.add(norm)
             matched = by_norm.get(norm) if norm else None
+            if matched is None and norm:
+                matched = by_shape.get(_shape_key(q.get("question_text")))
             if matched is not None and mode == "skip_duplicates":
                 if _apply_upload(matched, q):
                     touched.append(matched)
@@ -692,6 +714,7 @@ async def confirm_bank_upload(
             db.add(new_row)
             if norm:
                 by_norm[norm] = new_row
+                by_shape.setdefault(_shape_key(q.get("question_text")), new_row)
             inserted += 1
         await db.flush()
         if touched:
