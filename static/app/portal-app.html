@@ -369,17 +369,45 @@ tr:last-child td{border-bottom:none}
   var S = { school: null, user: null, token: localStorage.getItem("sx_portal_token_" + slug) || null, pin: null, cache: {} };
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
-  /* Uploaded maths is stored as text ("x^{2}", "a_1"), so draw the power
-     here too — the teacher judges the upload by this review and the printed
-     paper, and a flat "x2" on screen reads as “still broken”. */
+    /* Maths symbols: a paper stores its maths as text ("x^{2}", "9^{1/4}",
+     "9^((1)/(4))", "a_1"), so draw the power/subscript instead of leaving a
+     flat digit beside the letter — otherwise x² reads as x2 and students get
+     it wrong. Brackets are matched with their pair, because Word's equation
+     editor writes a power of a fraction as 9^((1)/(4)) and a single regex
+     stopped at the first bracket, printing "9^(1)/(4))". Everything is escaped
+     first, so only the <sup>/<sub> we add are markup. */
   var mathHtml = function (s) {
-    return esc(s)
-      .replace(/([A-Za-z0-9)\]])\^\{([^}]{1,30})\}/g, "$1<sup>$2</sup>")
-      .replace(/([A-Za-z0-9)\]])\^\(([^)]{1,30})\)/g, "$1<sup>$2</sup>")
-      .replace(/([A-Za-z0-9)\]])\^([0-9A-Za-z+\-\u2212]{1,3})(?![0-9A-Za-z])/g, "$1<sup>$2</sup>")
-      .replace(/([A-Za-z0-9)\]])\_\{([^}]{1,30})\}/g, "$1<sub>$2</sub>")
-      .replace(/([A-Za-z0-9)\]])\_\(([^)]{1,30})\)/g, "$1<sub>$2</sub>")
-      .replace(/([A-Za-z0-9)\]])\_([0-9A-Za-z]{1,3})(?![0-9A-Za-z])/g, "$1<sub>$2</sub>");
+    var text = esc(s), out = "", i = 0;
+    while (i < text.length) {
+      var ch = text.charAt(i);
+      if ((ch === "^" || ch === "_") && i > 0 && /[A-Za-z0-9)\]]/.test(text.charAt(i - 1))) {
+        var open = text.charAt(i + 1);
+        var close = open === "{" ? "}" : open === "(" ? ")" : "";
+        var inner = null, next = i;
+        if (close) {
+          var depth = 0, j = i + 1;
+          for (; j < text.length; j++) {
+            if (text.charAt(j) === open) depth++;
+            else if (text.charAt(j) === close && !--depth) break;
+          }
+          if (j < text.length) { inner = text.slice(i + 2, j); next = j + 1; }
+        } else {
+          var word = /^[0-9A-Za-z+\-\u2212]{1,3}/.exec(text.slice(i + 1));
+          if (word) { inner = word[0]; next = i + 1 + inner.length; }
+        }
+        if (inner !== null) {
+          /* A power of a fraction: (1)/(4) reads better as 1/4 on the raise. */
+          var frac = /^\(([^()]+)\)\/\(([^()]+)\)$/.exec(inner);
+          if (frac) inner = frac[1] + "/" + frac[2];
+          out += (ch === "^" ? "<sup>" : "<sub>") + inner + (ch === "^" ? "</sup>" : "</sub>");
+          i = next;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
   };
   var money = function (n) { return "₦" + Number(n || 0).toLocaleString("en-NG"); };
 
