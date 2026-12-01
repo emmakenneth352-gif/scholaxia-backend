@@ -5031,13 +5031,28 @@ async def start_attempt(
     ).scalar_one_or_none()
     retake_ids = {str(x) for x in (exam.retake_student_ids or [])}
     is_retake = str(user.id) in retake_ids
+    if existing and existing.deadline_at and existing.deadline_at <= naive_utc_now():
+        # The clock on this sitting already ran out and the student never
+        # finished it: the paper was opened while the school was testing, or
+        # the old window-end cap cut the timer short. Handing that attempt
+        # back gave the page 0 seconds, so the paper opened and auto-submitted
+        # at once — students read that as "the questions can't load" and "the
+        # timer is fast". Retire it so the student gets a clean sitting.
+        existing.status = "abandoned"
+        existing.sync_status = "abandoned"
+        await _sync_log(db, exam, user.id, "attempt_expired", attempt_id=existing.id)
+        await db.flush()
+        existing = None
     if existing:
         # Resuming a live attempt is always allowed; the attempt's own
         # deadline is the authority (not the exam's scheduling window).
         attempt = existing
     else:
         if not _exam_window_open(exam, naive_utc_now()) and not is_retake:
-            raise HTTPException(status_code=403, detail="This examination window is closed")
+            raise HTTPException(
+                status_code=403,
+                detail="This examination is closed — its window has ended. Ask your exam officer to reopen it.",
+            )
 
         # OFFLINE exams must be downloaded first (§16).
         if exam.exam_mode == "OFFLINE":
@@ -5054,7 +5069,11 @@ async def start_attempt(
         past = (
             await db.execute(
                 select(func.count(SchoolExamAttempt.id)).where(
-                    SchoolExamAttempt.exam_id == exam.id, SchoolExamAttempt.student_id == user.id
+                    SchoolExamAttempt.exam_id == exam.id,
+                    SchoolExamAttempt.student_id == user.id,
+                    # A sitting that expired unfinished never graded anything,
+                    # so it must not eat the student's one attempt.
+                    SchoolExamAttempt.status != "abandoned",
                 )
             )
         ).scalar_one()
@@ -5069,12 +5088,13 @@ async def start_attempt(
         if is_retake:
             exam.retake_student_ids = [x for x in retake_ids if x != str(user.id)]
         started = naive_utc_now()
-        # The timer stops at the earlier of the paper's duration and the
-        # schedule's end time — starting five minutes before the exam closes
-        # no longer buys a full hour.
+        # EVERY student gets the paper's full duration from their OWN start.
+        # Cutting the clock at the exam window's end gave whoever started a
+        # few minutes later a shorter paper, so two students writing the same
+        # examination saw different times and one "ran out faster". The
+        # window now decides only WHEN a paper may be started, not how long
+        # the student gets once it has started.
         deadline = started + timedelta(minutes=int(exam.duration_minutes or 60))
-        if exam.scheduled_end and started < exam.scheduled_end < deadline:
-            deadline = exam.scheduled_end
         attempt = SchoolExamAttempt(
             school_id=exam.school_id,
             exam_id=exam.id,
@@ -5509,7 +5529,9 @@ async def offline_sync(
             past = (
                 await db.execute(
                     select(func.count(SchoolExamAttempt.id)).where(
-                        SchoolExamAttempt.exam_id == exam.id, SchoolExamAttempt.student_id == user.id
+                        SchoolExamAttempt.exam_id == exam.id,
+                        SchoolExamAttempt.student_id == user.id,
+                        SchoolExamAttempt.status != "abandoned",
                     )
                 )
             ).scalar_one()
@@ -5538,10 +5560,16 @@ async def offline_sync(
             by_off = {str(q.id): q for q in qs_off}
             # Device clocks send tz-aware ISO strings; normalize to naive UTC
             # so deadline comparisons never mix naive and aware datetimes.
-            started = to_naive_utc(payload.started_at) if payload.started_at else naive_utc_now()
-            deadline = started + timedelta(minutes=int(exam.duration_minutes or 60))
-            if exam.scheduled_end and started < exam.scheduled_end < deadline:
-                deadline = exam.scheduled_end
+            now_off = naive_utc_now()
+            started = to_naive_utc(payload.started_at) if payload.started_at else now_off
+            dur_off = timedelta(minutes=int(exam.duration_minutes or 60))
+            # A device clock is not evidence: a phone an hour fast or slow must
+            # not change how much time the paper had, or two students on
+            # different devices end up with different timers.
+            if started > now_off or started < now_off - dur_off * 2:
+                started = now_off
+            # Full duration from the student's own start — same rule as online.
+            deadline = started + dur_off
             attempt = SchoolExamAttempt(
                 school_id=exam.school_id,
                 exam_id=exam.id,

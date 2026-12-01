@@ -895,6 +895,19 @@ input{font-family:inherit;font-size:15px}
       if (S.openingExam) return;
       S.openingExam = true;
       api("/school-cbt/student/exams/" + examId + "/start", { method: "POST" }).then(function (d) {
+        /* Never open a dead paper: one with no questions, or one whose clock is
+           already at zero, used to flash open and auto-submit at once —
+           students reported that as "the questions can't load". */
+        if (!d.questions || !d.questions.length) {
+          S.openingExam = false;
+          toast("⚠️ This paper has no questions yet — contact your exam officer.");
+          return;
+        }
+        if (!(d.seconds_remaining > 0)) {
+          S.openingExam = false;
+          toast("⏰ The time for this paper has already ended — ask your exam officer to reopen it.");
+          return;
+        }
         R = {
           attemptId: d.attempt_id,
           exam: d.exam,
