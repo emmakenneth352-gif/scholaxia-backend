@@ -44,6 +44,18 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Uploaded maths is stored as text ("x^{2}", "a_1"); draw the power so the
+  // teacher sees x² instead of a flat x2.
+  function mathHtml(s) {
+    return esc(s)
+      .replace(/([A-Za-z0-9)\]])\^\{([^}]{1,30})\}/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^\(([^)]{1,30})\)/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\^([0-9A-Za-z+\-\u2212]{1,3})(?![0-9A-Za-z])/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9)\]])\_\{([^}]{1,30})\}/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_\(([^)]{1,30})\)/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9)\]])\_([0-9A-Za-z]{1,3})(?![0-9A-Za-z])/g, "$1<sub>$2</sub>");
+  }
+
   function formatDT(iso) {
     if (!iso) return "—";
     try {
@@ -1194,7 +1206,7 @@ async function endClass(id) {
       var n = normalizeTexamQuestion(q) || q;
       return (
         '<div class="panel-card" style="margin-bottom:8px;padding:10px">' +
-        "<strong>Q" + (i + 1) + ".</strong> " + esc(n.question_text || q.prompt || "") +
+        "<strong>Q" + (i + 1) + ".</strong> " + mathHtml(n.question_text || q.prompt || "") +
         ' <button type="button" class="btn btn-mini" data-rm-tq="' + i + '">Remove</button></div>'
       );
     }).join("");

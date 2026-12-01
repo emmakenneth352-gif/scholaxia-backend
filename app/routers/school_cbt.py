@@ -1003,17 +1003,15 @@ async def edit_bank_question(
         row.difficulty = data["difficulty"]
     if "image_url" in data:
         row.image_url = (data["image_url"] or "").strip() or None
-        # Exams hold a COPY of the bank question. A diagram attached after the
-        # exam was built (or re-uploaded) otherwise never reached the paper, so
-        # keep the copy's image in step with the bank.
-        await db.execute(
-            update(SchoolExamQuestion)
-            .where(SchoolExamQuestion.bank_question_id == row.id)
-            .values(image_url=row.image_url)
-        )
     if "status" in data and data["status"] in ("draft", "active", "archived"):
         row.status = data["status"]
     await db.flush()
+    # Exams hold a COPY of the bank question, so an edit made here (a diagram
+    # attached after the exam was built, or a maths symbol fixed by hand)
+    # otherwise never reached the paper. Sync unstarted papers only.
+    from app.services.bank_sync import sync_questions_to_papers
+
+    await sync_questions_to_papers(db, [row])
     return {"ok": True, "id": str(row.id)}
 
 

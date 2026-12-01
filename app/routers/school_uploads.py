@@ -36,6 +36,34 @@ from app.models.school_subjects import (
 router = APIRouter(prefix="/school-cbt", tags=["School Uploads"])
 
 
+def _apply_upload(row: SchoolExQuestion, q: dict) -> bool:
+    """Copy a re-uploaded row over the stored one; True when anything changed.
+
+    Only fields the upload actually carries are touched, so a Word paper that
+    came back without topics never wipes the topics the school set.
+    """
+    changed = False
+    text = (q.get("question_text") or "").strip()[:4000]
+    if text and text != (row.question_text or ""):
+        row.question_text = text
+        changed = True
+    for field in ("option_a", "option_b", "option_c", "option_d"):
+        value = (q.get(field) or "").strip()[:1000]
+        if value and value != (getattr(row, field) or ""):
+            setattr(row, field, value)
+            changed = True
+    answer = (q.get("correct_option") or "").strip().upper()[:12]
+    if answer and answer != (row.correct_option or ""):
+        row.correct_option = answer
+        changed = True
+    for field in ("topic", "explanation"):
+        value = (q.get(field) or "").strip()
+        if value and value != (getattr(row, field) or ""):
+            setattr(row, field, value)
+            changed = True
+    return changed
+
+
 # ── scope helpers ──────────────────────────────────────────────────────────
 async def _teacher_school_id(db: AsyncSession, user_sub: str) -> Optional[UUID]:
     from app.models.user import TeacherProfile
@@ -612,44 +640,66 @@ async def confirm_bank_upload(
         elif not bank.school_level:
             bank.school_level = payload.level
 
-        existing_norms: set[str] = set()
-        for (text,) in (await db.execute(select(SchoolExQuestion.question_text).where(SchoolExQuestion.bank_id == bank.id))).all():
-            n = normalize_question_text(text)
+        # Existing rows keep their id. A re-upload of the SAME question with
+        # better formatting — the Word file now carries "x^{2}" where the bank
+        # stored the flat "x2" — updates it in place. Skipping it as a duplicate
+        # meant the school re-uploaded and the paper still showed the old maths.
+        bank_rows = (
+            await db.execute(select(SchoolExQuestion).where(SchoolExQuestion.bank_id == bank.id))
+        ).scalars().all()
+        by_norm: dict[str, SchoolExQuestion] = {}
+        for row in bank_rows:
+            n = normalize_question_text(row.question_text)
             if n:
-                existing_norms.add(n)
+                by_norm.setdefault(n, row)
 
-        inserted = skipped_dup = 0
+        inserted = skipped_dup = updated = 0
+        touched: list[SchoolExQuestion] = []
         seen_file: set[str] = set()
         topic_default = (payload.topic_default or "").strip() or None
         marks_default = max(1, min(int(payload.marks_default or 1), 100))
         for q in clean:
             norm = normalize_question_text(q.get("question_text"))
-            if norm and (norm in seen_file or (mode == "skip_duplicates" and norm in existing_norms)):
+            if norm and norm in seen_file:
                 skipped_dup += 1
                 continue
             if norm:
                 seen_file.add(norm)
-                existing_norms.add(norm)
-            db.add(
-                SchoolExQuestion(
-                    school_id=sid,
-                    bank_id=bank.id,
-                    question_text=q["question_text"].strip()[:4000],
-                    option_a=(q.get("option_a") or "").strip()[:1000],
-                    option_b=(q.get("option_b") or "").strip()[:1000],
-                    option_c=(q.get("option_c") or "").strip()[:1000],
-                    option_d=(q.get("option_d") or "").strip()[:1000],
-                    # Never invent an answer key. A row without one is caught by
-                    # normalize_upload_row ("missing answer") and skipped above.
-                    correct_option=(q.get("correct_option") or "").strip().upper()[:12],
-                    question_type=q.get("question_type") or "mcq",
-                    topic=(q.get("topic") or "").strip() or topic_default,
-                    marks=int(q.get("marks") or marks_default),
-                    explanation=(q.get("explanation") or "").strip() or None,
-                )
+            matched = by_norm.get(norm) if norm else None
+            if matched is not None and mode == "skip_duplicates":
+                if _apply_upload(matched, q):
+                    touched.append(matched)
+                    updated += 1
+                else:
+                    skipped_dup += 1
+                continue
+            new_row = SchoolExQuestion(
+                school_id=sid,
+                bank_id=bank.id,
+                question_text=q["question_text"].strip()[:4000],
+                option_a=(q.get("option_a") or "").strip()[:1000],
+                option_b=(q.get("option_b") or "").strip()[:1000],
+                option_c=(q.get("option_c") or "").strip()[:1000],
+                option_d=(q.get("option_d") or "").strip()[:1000],
+                # Never invent an answer key. A row without one is caught by
+                # normalize_upload_row ("missing answer") and skipped above.
+                correct_option=(q.get("correct_option") or "").strip().upper()[:12],
+                question_type=q.get("question_type") or "mcq",
+                topic=(q.get("topic") or "").strip() or topic_default,
+                marks=int(q.get("marks") or marks_default),
+                explanation=(q.get("explanation") or "").strip() or None,
             )
+            db.add(new_row)
+            if norm:
+                by_norm[norm] = new_row
             inserted += 1
         await db.flush()
+        if touched:
+            # The exam holds a copy of each bank question; push the corrected
+            # text (maths included) into papers nobody has started yet.
+            from app.services.bank_sync import sync_questions_to_papers
+
+            await sync_questions_to_papers(db, touched)
         total = (await db.execute(select(func.count(SchoolExQuestion.id)).where(SchoolExQuestion.bank_id == bank.id))).scalar_one()
         await db.commit()
     except HTTPException:
@@ -662,6 +712,7 @@ async def confirm_bank_upload(
         "bank_id": str(bank.id),
         "bank_name": bank.name,
         "inserted": inserted,
+        "updated": updated,
         "skipped_duplicate": skipped_dup,
         "skipped_invalid": skipped_invalid,
         "bank_total": int(total or 0),
