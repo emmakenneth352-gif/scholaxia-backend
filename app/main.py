@@ -105,9 +105,6 @@ app.include_router(app_meta.router, prefix="/api/v1")
 app.include_router(feature_access.router, prefix="/api/v1")
 app.include_router(feature_access.admin_router, prefix="/api/v1")
 app.include_router(devices.router, prefix="/api/v1")
-app.include_router(safe_learners.router, prefix="/api/v1")
-app.include_router(safe_learners.device_router, prefix="/api/v1")
-app.include_router(safe_learners.stream_router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(students.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
@@ -161,6 +158,12 @@ app.include_router(developer_keys.router, prefix="/api/v1")
 app.include_router(public_ai_api.router, prefix="/api")
 app.include_router(ai_tokens.router, prefix="/api/v1")
 app.include_router(profiles.router, prefix="/api/v1")
+# Safe Learners goes LAST: its /students/{student_id} route must never be
+# matched before the student app's /students/me, /students/subjects,
+# /students/setup-status and /students/setup-exam handlers.
+app.include_router(safe_learners.router, prefix="/api/v1")
+app.include_router(safe_learners.device_router, prefix="/api/v1")
+app.include_router(safe_learners.stream_router, prefix="/api/v1")
 
 
 @app.websocket("/ws/live-class/{room_id}")
