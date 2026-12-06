@@ -2034,9 +2034,20 @@ async def create_policy(
 ):
     school = school_scope(current_user)
     browser = _validate_browser_policy(body.browser or {})
+    name = body.name.strip()
+    existing = (
+        await db.execute(
+            select(SafeLearnerPolicyTemplate).where(
+                SafeLearnerPolicyTemplate.school_id == school,
+                func.lower(SafeLearnerPolicyTemplate.name) == name.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="A policy with that name already exists")
     row = SafeLearnerPolicyTemplate(
         school_id=school,
-        name=body.name.strip(),
+        name=name,
         mode=browser["mode"],
         browser=browser,
         hardening=_validate_hardening(body.hardening or {}),
@@ -2086,7 +2097,19 @@ async def patch_policy(
 ):
     row = await _policy_row(db, policy_id, school_scope(current_user))
     if body.name is not None:
-        row.name = body.name.strip()
+        name = body.name.strip()
+        clash = (
+            await db.execute(
+                select(SafeLearnerPolicyTemplate).where(
+                    SafeLearnerPolicyTemplate.school_id == row.school_id,
+                    func.lower(SafeLearnerPolicyTemplate.name) == name.lower(),
+                    SafeLearnerPolicyTemplate.id != row.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if clash is not None:
+            raise HTTPException(status_code=409, detail="A policy with that name already exists")
+        row.name = name
     if body.browser is not None:
         browser = _validate_browser_policy(body.browser)
         row.browser = browser
