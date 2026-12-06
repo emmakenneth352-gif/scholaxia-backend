@@ -44,6 +44,8 @@ from app.routers import ai_tokens
 from app.routers import affiliate
 from app.routers import membership
 from app.routers import feature_access
+from app.routers import devices
+from app.routers import safe_learners
 from app.websockets.live_class_ws import live_class_endpoint
 
 
@@ -102,6 +104,10 @@ app.add_middleware(
 app.include_router(app_meta.router, prefix="/api/v1")
 app.include_router(feature_access.router, prefix="/api/v1")
 app.include_router(feature_access.admin_router, prefix="/api/v1")
+app.include_router(devices.router, prefix="/api/v1")
+app.include_router(safe_learners.router, prefix="/api/v1")
+app.include_router(safe_learners.device_router, prefix="/api/v1")
+app.include_router(safe_learners.stream_router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(students.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")

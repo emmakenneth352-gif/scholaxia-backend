@@ -82,3 +82,17 @@ from app.models.school_results import (
     ScratchCardSale,
 )
 from app.models.ai_token import AiTokenWallet, AiTokenTransaction, AiTokenPlan
+from app.models.device import DeviceAuditEvent, DeviceCommand, DevicePairingCode, EnrolledDevice
+from app.models.safe_learners import (
+    SafeLearnerAssignment,
+    SafeLearnerGroup,
+    SafeLearnerGroupMember,
+    SafeLearnerIncident,
+    SafeLearnerIncidentNote,
+    SafeLearnerMonitoringSession,
+    SafeLearnerPolicyTemplate,
+    SafeLearnerRecording,
+    SafeLearnerRecordingAccess,
+    SafeLearnerSchedule,
+    SafeLearnerStudent,
+)
