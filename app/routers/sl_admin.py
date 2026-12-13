@@ -569,6 +569,34 @@ async def _create_student_login(
             await db.execute(select(User).where(func.lower(User.email) == address))
         ).scalar_one_or_none()
         if taken is not None:
+            # A student who signed up in the app has no school yet. Take that
+            # account over instead of refusing the email, so one click links it.
+            has_profile = (
+                await db.execute(
+                    select(StudentProfile).where(StudentProfile.user_id == taken.id)
+                )
+            ).scalar_one_or_none()
+            can_adopt = (
+                str(getattr(taken, "role", "")).lower().endswith("student")
+                and not getattr(taken, "school_id", None)
+                and has_profile is None
+            )
+            if can_adopt:
+                taken.school_id = school
+                taken.hashed_password = hash_password(password)
+                taken.full_name = student.full_name
+                taken.is_active = True
+                taken.is_verified = True
+                db.add(
+                    StudentProfile(
+                        user_id=taken.id,
+                        selected_subjects=[],
+                        school_student_id=student.student_code,
+                        education_level=(student.class_name or None),
+                    )
+                )
+                await db.flush()
+                return
             raise HTTPException(status_code=409, detail="That email already has an account. Use another one.")
 
     user = User(
@@ -1168,6 +1196,78 @@ async def activate_with_pin(
     }
 
 
+async def _register_student_for_login(
+    db: AsyncSession,
+    school: str,
+    student_code: str,
+    allowed_ids: set[str],
+    name: str,
+    email: str,
+):
+    """Find the register row this app login belongs to.
+
+    A student who signed up in the app has no school yet, so the row is found
+    by the student code first, then by the row the admin turned activation on
+    for. That way the admin's Activate click is enough; no code is typed.
+    """
+    if student_code:
+        row = None
+        if school:
+            row = (
+                await db.execute(
+                    select(SafeLearnerStudent).where(
+                        SafeLearnerStudent.school_id == school,
+                        SafeLearnerStudent.student_code == student_code,
+                    )
+                )
+            ).scalar_one_or_none()
+        if row is None:
+            row = (
+                await db.execute(
+                    select(SafeLearnerStudent).where(
+                        SafeLearnerStudent.student_code == student_code
+                    )
+                )
+            ).scalars().first()
+        if row is not None:
+            return row
+
+    rows = list(
+        (
+            await db.execute(
+                select(SafeLearnerStudent).where(SafeLearnerStudent.is_active.is_(True))
+            )
+        ).scalars().all()
+    )
+    if not rows:
+        return None
+
+    wanted_name = (name or "").strip().lower()
+    wanted_email = (email or "").strip().lower()
+    allowed_rows = [row for row in rows if str(row.id) in allowed_ids]
+
+    def named(row) -> bool:
+        text = str(row.full_name or "").strip().lower()
+        return bool(wanted_name) and (wanted_name in text or text in wanted_name)
+
+    allowed_named = [row for row in allowed_rows if named(row)]
+    if len(allowed_named) == 1:
+        return allowed_named[0]
+
+    named_rows = [row for row in rows if named(row)]
+    if len(named_rows) == 1 and not allowed_ids:
+        return named_rows[0]
+
+    if school:
+        same_school = [row for row in allowed_rows if str(row.school_id) == school]
+        if len(same_school) == 1:
+            return same_school[0]
+    if len(allowed_rows) == 1:
+        return allowed_rows[0]
+
+    return None
+
+
 class SelfActivateIn(BaseModel):
     hardware_uuid: str = Field(min_length=4, max_length=120)
     display_name: str | None = Field(default=None, max_length=120)
@@ -1189,44 +1289,72 @@ async def self_activate(
     it, so the admin sees the computer at once.
     """
     role = str(current_user.get("role") or "").lower()
-    school = str(current_user.get("school_id") or "").strip()
-    if role != "student" or not school:
+    if role != "student":
         raise HTTPException(
             status_code=403, detail="Only a student account on a school can activate a computer."
         )
 
+    from uuid import UUID as _UUID
+
+    from app.models.user import User as _User
+
+    user_id = str(current_user.get("sub") or "")
+    school = str(current_user.get("school_id") or "").strip()
+    user_row = await db.get(_User, _UUID(user_id)) if user_id else None
+
     profile = (
         await db.execute(
-            select(StudentProfile).where(StudentProfile.user_id == str(current_user.get("sub") or ""))
+            select(StudentProfile).where(StudentProfile.user_id == user_id)
         )
     ).scalar_one_or_none()
     student_code = str(getattr(profile, "school_student_id", "") or "").strip()
-    if not student_code:
-        raise HTTPException(
-            status_code=404,
-            detail="Your school does not have you on its Safe Learners register yet. Ask your admin to add you.",
-        )
-    student = (
-        await db.execute(
-            select(SafeLearnerStudent).where(
-                SafeLearnerStudent.school_id == school,
-                SafeLearnerStudent.student_code == student_code,
-            )
-        )
-    ).scalar_one_or_none()
+
+    allow_stored = await _setting(db, ALLOW_KEY)
+    allowed_ids = set(allow_stored.keys()) if isinstance(allow_stored, dict) else set()
+
+    student = await _register_student_for_login(
+        db,
+        school,
+        student_code,
+        allowed_ids,
+        str(getattr(user_row, "full_name", "") or ""),
+        str(getattr(user_row, "email", "") or ""),
+    )
     if student is None:
         raise HTTPException(
             status_code=404,
-            detail="Your school does not have you on its Safe Learners register yet. Ask your admin to add you.",
+            detail=(
+                "Your school does not have you on its Safe Learners register yet. "
+                "Ask your admin to add you in Students & Devices."
+            ),
         )
 
-    allow_stored = await _setting(db, ALLOW_KEY)
-    allowed = isinstance(allow_stored, dict) and str(student.id) in allow_stored
+    allowed = str(student.id) in allowed_ids
     if not allowed:
         raise HTTPException(
             status_code=403,
             detail="Your school has not activated this computer yet. Ask your admin to press Activate for you.",
         )
+
+    # The register row is the truth: tie this login to its school so the admin
+    # sees the student and the computer together.
+    school = str(student.school_id)
+    if user_row is not None and str(getattr(user_row, "school_id", "") or "") != school:
+        try:
+            user_row.school_id = _UUID(school)
+        except ValueError:
+            pass
+    if profile is None:
+        db.add(
+            StudentProfile(
+                user_id=user_id,
+                selected_subjects=[],
+                school_student_id=student.student_code,
+                education_level=(student.class_name or None),
+            )
+        )
+    elif str(profile.school_student_id or "") != student.student_code:
+        profile.school_student_id = student.student_code
 
     existing = (
         await db.execute(
@@ -1256,7 +1384,7 @@ async def self_activate(
                     is_active=True,
                 )
             )
-            await db.commit()
+        await db.commit()
         return {
             "ok": True,
             "already": True,
