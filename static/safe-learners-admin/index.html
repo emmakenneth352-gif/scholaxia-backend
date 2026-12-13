@@ -581,7 +581,7 @@
       <div><strong>Safe Learners</strong><span>Admin Control</span></div>
     </div>
 
-    <form id="auth-form">
+    <form id="auth-form" novalidate>
       <h1>Sign in to your school</h1>
       <p class="muted small">Use the school admin account. The dashboard shows only the computers of your own school.</p>
       <label class="field"><span>Email</span><input class="input" id="auth-email" type="email" autocomplete="username" required /></label>
@@ -591,13 +591,13 @@
       <p class="auth-switch">New here? <button class="link" type="button" id="show-signup">Create an admin account</button></p>
     </form>
 
-    <form id="signup-form" hidden>
+    <form id="signup-form" hidden novalidate>
       <h1>Create your school account</h1>
       <p class="muted small">You become the admin of this school. You set the 6-digit PIN that activates your computers. No email code is needed.</p>
       <label class="field"><span>School name</span><input class="input" id="signup-school" type="text" maxlength="255" autocomplete="organization" required /></label>
       <label class="field"><span>Your full name</span><input class="input" id="signup-name" type="text" maxlength="255" autocomplete="name" required /></label>
       <label class="field"><span>Email</span><input class="input" id="signup-email" type="email" autocomplete="email" required /></label>
-      <label class="field"><span>Password (at least 8 characters)</span><input class="input" id="signup-password" type="password" minlength="8" autocomplete="new-password" required /></label>
+      <label class="field"><span>Password (at least 8 characters)</span><input class="input" id="signup-password" type="password" autocomplete="new-password" required /></label>
       <button class="btn primary block" id="signup-submit" type="submit">Create account</button>
       <p class="tiny auth-msg" id="signup-msg"></p>
       <p class="auth-switch">Have an account? <button class="link" type="button" id="show-signin">Sign in</button></p>

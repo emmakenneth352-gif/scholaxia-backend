@@ -1153,16 +1153,25 @@ function bindAuth() {
     event.preventDefault();
     const btn = $('#auth-submit');
     const note = $('#auth-gate-msg');
+    const email = $('#auth-email').value.trim();
+    const password = $('#auth-password').value;
+    if (!email) { if (note) note.textContent = 'Type your email address.'; return; }
+    if (!password) { if (note) note.textContent = 'Type your password.'; return; }
     btn.disabled = true;
     if (note) note.textContent = 'Signing in…';
     try {
-      await signIn($('#auth-email').value.trim(), $('#auth-password').value);
+      await signIn(email, password);
       hideGate();
       await loadLive();
       renderAll();
       toast('Signed in. Loading live school data.', 'ok');
     } catch (e) {
-      if (note) note.textContent = e.message;
+      const message = String(e.message || '');
+      if (note) {
+        note.textContent = message.indexOf('No account found') >= 0
+          ? 'No account with this email yet. Press "Create an admin account" to make one.'
+          : message;
+      }
     } finally {
       btn.disabled = false;
     }
@@ -1182,6 +1191,16 @@ function bindAuth() {
     event.preventDefault();
     const btn = $('#signup-submit');
     const note = $('#signup-msg');
+    const school = $('#signup-school').value.trim();
+    const name = $('#signup-name').value.trim();
+    const email = $('#signup-email').value.trim();
+    const password = $('#signup-password').value;
+
+    if (school.length < 2) { note.textContent = 'Type the name of your school.'; return; }
+    if (name.length < 2) { note.textContent = 'Type your full name.'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { note.textContent = 'Type a correct email address, for example name@gmail.com.'; return; }
+    if (password.length < 8) { note.textContent = 'Use at least 8 characters for the password. You typed ' + password.length + '.'; return; }
+
     btn.disabled = true;
     note.textContent = 'Creating your account…';
     try {
@@ -1189,10 +1208,10 @@ function bindAuth() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: $('#signup-email').value.trim(),
-          full_name: $('#signup-name').value.trim(),
-          password: $('#signup-password').value,
-          school_name: $('#signup-school').value.trim(),
+          email: email,
+          full_name: name,
+          password: password,
+          school_name: school,
         }),
       });
       let body = null;
