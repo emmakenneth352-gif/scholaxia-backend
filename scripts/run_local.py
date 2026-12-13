@@ -281,22 +281,7 @@ import app.routers.auth as auth_router  # noqa: E402
 from sqlalchemy import select as _select  # noqa: E402
 
 
-async def _sqlite_user_lookup(db, email):
-    # Duck-typed copy of auth.py's SqlUser with STRING ids: the login path
-    # binds user.id/school_id into raw text() SQL, and sqlite3 cannot bind
-    # UUID objects (asyncpg on prod can). ORM lookups only — no writes here.
-    from app.models.user import User as _User
-
-    try:
-        res = await db.execute(
-            _select(_User).where(_User.email.ilike((email or "").strip()))
-        )
-        u = res.scalars().first()
-    except Exception:
-        return None
-    if not u:
-        return None
-
+def _wrap_sqlite_user(u):
     class _W:
         pass
 
@@ -315,7 +300,49 @@ async def _sqlite_user_lookup(db, email):
     return w
 
 
+async def _sqlite_user_lookup(db, email):
+    # Duck-typed copy of auth.py's SqlUser with STRING ids: the login path
+    # binds user.id/school_id into raw text() SQL, and sqlite3 cannot bind
+    # UUID objects (asyncpg on prod can). ORM lookups only — no writes here.
+    from app.models.user import User as _User
+
+    try:
+        res = await db.execute(
+            _select(_User).where(_User.email.ilike((email or "").strip()))
+        )
+        u = res.scalars().first()
+    except Exception:
+        return None
+    if not u:
+        return None
+    return _wrap_sqlite_user(u)
+
+
+async def _sqlite_school_student(db, identifier):
+    # Same reason as above: a student ID login must not hand back a UUID-typed
+    # ORM row, because sqlite cannot bind that id in the raw SQL that follows.
+    from sqlalchemy import func as _func
+    from app.models.user import StudentProfile as _SP, User as _User
+
+    ident = (identifier or "").strip()
+    if not ident:
+        return None
+    try:
+        rows = (
+            await db.execute(
+                _select(_User)
+                .join(_SP, _SP.user_id == _User.id)
+                .where(_func.upper(_SP.school_student_id) == ident.upper())
+                .limit(1)
+            )
+        ).scalars().all()
+    except Exception:
+        return None
+    return _wrap_sqlite_user(rows[0]) if rows else None
+
+
 auth_router._user_from_sql = _sqlite_user_lookup
+auth_router._find_school_student = _sqlite_school_student
 
 
 # Safety net: this launcher must never boot against a non-sqlite DB.

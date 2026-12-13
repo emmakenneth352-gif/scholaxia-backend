@@ -303,7 +303,7 @@ function renderStudents() {
       <td>
         <div class="stu">
           <span class="avatar">${initials(s.full_name)}</span>
-          <div><strong>${safe(s.full_name)}</strong><span>${safe(s.student_code || '')}${s.admission_no ? ' · ' + safe(s.admission_no) : ''}</span></div>
+          <div><strong>${safe(s.full_name)}</strong><span>ID ${safe(s.student_code || '')}${s.has_login ? '' : ' · no login yet'}${s.admission_no ? ' · ' + safe(s.admission_no) : ''}</span></div>
         </div>
       </td>
       <td class="muted">${safe(s.class_name || '—')}</td>
@@ -313,6 +313,7 @@ function renderStudents() {
       <td>${s.device_id ? '<span class="status ' + statusClass(s.guard_status) + '">' + safe(s.guard_status || '') + '</span>' : '<span class="status inactive">—</span>'}</td>
       <td class="right"><div class="row-actions">
         <button class="btn ghost small" data-act="code" data-id="${safe(s.id)}">${s.activation_code ? 'Show code' : 'Activation code'}</button>
+        <button class="btn ghost small" data-act="password" data-id="${safe(s.id)}">${s.has_login ? 'New password' : 'Set password'}</button>
         <button class="btn ghost small" data-act="remove-student" data-id="${safe(s.id)}">Remove</button>
       </div></td>
     </tr>`).join('');
@@ -329,13 +330,17 @@ async function addStudent(event) {
         full_name: $('#student-name').value.trim(),
         class_name: $('#student-class').value.trim(),
         admission_no: $('#student-admission').value.trim(),
+        password: $('#student-password').value.trim(),
       }),
     });
     $('#student-modal').hidden = true;
     $('#student-form').reset();
     note.textContent = '';
     await loadStudents();
-    toast('Student added.', 'ok');
+    const added = (state.students || []).slice(-1)[0];
+    toast(added
+      ? 'Student added. Login: ' + added.student_code + ' and the password you typed.'
+      : 'Student added.', 'ok');
   } catch (e) {
     note.textContent = e.message;
   }
@@ -368,6 +373,36 @@ async function showStudentCode(studentId) {
     $('#code-expiry').textContent = expires ? 'expires ' + clock(expires) : 'expires in 24 hours';
     $('#code-modal').hidden = false;
   } catch (e) { toast(e.message, 'error'); }
+}
+
+function openPasswordModal(studentId) {
+  const student = (state.students || []).find((s) => String(s.id) === String(studentId));
+  if (!student) return;
+  $('#password-student').textContent = student.full_name;
+  $('#password-login-id').textContent = 'Student ID: ' + student.student_code + '. The student types this ID and the password below in the Safe Learners app.';
+  $('#password-value').value = '';
+  $('#password-msg').textContent = '';
+  $('#password-modal').dataset.student = student.id;
+  $('#password-modal').hidden = false;
+  $('#password-value').focus();
+}
+
+async function saveStudentPassword(event) {
+  event.preventDefault();
+  const modal = $('#password-modal');
+  const note = $('#password-msg');
+  note.textContent = 'Saving…';
+  try {
+    const r = await api('/safe-learners/students/' + modal.dataset.student + '/password', {
+      method: 'POST',
+      body: JSON.stringify({ password: $('#password-value').value.trim() }),
+    });
+    modal.hidden = true;
+    $('#password-value').value = '';
+    note.textContent = '';
+    await loadStudents();
+    toast('Login ready. Student ID ' + r.login_id + ' and the new password.', 'ok');
+  } catch (e) { note.textContent = e.message; }
 }
 
 async function removeStudent(studentId) {
@@ -921,8 +956,11 @@ function bind() {
     const btn = event.target.closest('button[data-act]');
     if (!btn) return;
     if (btn.dataset.act === 'code') showStudentCode(btn.dataset.id);
+    if (btn.dataset.act === 'password') openPasswordModal(btn.dataset.id);
     if (btn.dataset.act === 'remove-student') removeStudent(btn.dataset.id);
   });
+  $('#password-cancel').addEventListener('click', () => { $('#password-modal').hidden = true; });
+  $('#password-form').addEventListener('submit', saveStudentPassword);
   $('#code-close').addEventListener('click', () => { $('#code-modal').hidden = true; });
   $('#code-modal').addEventListener('click', (event) => {
     if (event.target.id === 'code-modal') $('#code-modal').hidden = true;

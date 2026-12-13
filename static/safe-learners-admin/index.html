@@ -634,9 +634,27 @@
     <label class="field"><span>Full name</span><input class="input" id="student-name" maxlength="160" required /></label>
     <label class="field"><span>Class</span><input class="input" id="student-class" maxlength="60" placeholder="e.g. SS2" /></label>
     <label class="field"><span>Admission number (optional)</span><input class="input" id="student-admission" maxlength="60" /></label>
+    <label class="field"><span>Login password (at least 8 characters)</span><input class="input" id="student-password" type="text" minlength="8" maxlength="128" autocomplete="new-password" /></label>
+    <p class="tiny muted">The student signs in to the Safe Learners app with the Student ID we give them and this password.</p>
     <p class="tiny auth-msg" id="student-msg"></p>
     <div class="card-foot">
       <button class="btn primary" type="submit">Add student</button>
+    </div>
+  </form>
+</div>
+
+<!-- ───────── Student password ───────── -->
+<div class="modal" id="password-modal" hidden>
+  <form class="modal-card pin-modal" id="password-form">
+    <div class="modal-head">
+      <div><span class="tiny muted">Student login</span><h2 id="password-student">Student</h2></div>
+      <button class="icon-btn" type="button" id="password-cancel">✕</button>
+    </div>
+    <p class="tiny muted" id="password-login-id">The student signs in with this Student ID and the password you type here.</p>
+    <label class="field"><span>New password (at least 8 characters)</span><input class="input" id="password-value" type="text" minlength="8" maxlength="128" autocomplete="new-password" required /></label>
+    <p class="tiny auth-msg" id="password-msg"></p>
+    <div class="card-foot">
+      <button class="btn primary" type="submit">Save password</button>
     </div>
   </form>
 </div>

@@ -480,6 +480,59 @@ class StudentIn(BaseModel):
     class_name: str | None = Field(default=None, max_length=60)
     admission_no: str | None = Field(default=None, max_length=60)
     guardian_contact: str | None = Field(default=None, max_length=120)
+    password: str | None = Field(default=None, max_length=128)
+
+
+class StudentPasswordIn(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _student_login_email(school: str, student_code: str) -> str:
+    """A private address the student never needs to see or type."""
+    return f"{student_code.lower()}-{str(school)[:8]}@students.safelearners.local"
+
+
+async def _find_student_login(db: AsyncSession, school: str, student_code: str):
+    from app.models.user import User
+
+    return (
+        await db.execute(
+            select(User)
+            .join(StudentProfile, StudentProfile.user_id == User.id)
+            .where(
+                StudentProfile.school_student_id == student_code,
+                User.school_id == school,
+            )
+        )
+    ).scalars().first()
+
+
+async def _create_student_login(
+    db: AsyncSession, school: str, student: SafeLearnerStudent, password: str
+) -> None:
+    """Give the student a real Scholaxia login: student code + password."""
+    from app.core.security import hash_password
+    from app.models.user import User, UserRole
+
+    user = User(
+        email=_student_login_email(school, student.student_code),
+        hashed_password=hash_password(password),
+        full_name=student.full_name,
+        role=UserRole.student,
+        is_verified=True,
+        is_active=True,
+        school_id=school,
+    )
+    db.add(user)
+    await db.flush()
+    db.add(
+        StudentProfile(
+            user_id=user.id,
+            selected_subjects=[],
+            school_student_id=student.student_code,
+            education_level=(student.class_name or None),
+        )
+    )
 
 
 async def _next_student_code(db: AsyncSession, school: str) -> str:
@@ -550,6 +603,18 @@ async def list_students(
     device_map = {str(row.id): row for row in devices}
     by_student = {str(link.student_id): link for link in assignments}
 
+    from app.models.user import User, UserRole
+
+    login_ids = set(
+        (
+            await db.execute(
+                select(StudentProfile.school_student_id)
+                .join(User, User.id == StudentProfile.user_id)
+                .where(User.school_id == school, User.role == UserRole.student)
+            )
+        ).scalars().all()
+    )
+
     codes = await _setting(db, STUDENT_CODES_KEY)
     codes = codes if isinstance(codes, dict) else {}
     now = _now()
@@ -580,6 +645,8 @@ async def list_students(
                 "device_code": device.device_code if device is not None else None,
                 "guard_status": _device_status(device) if device is not None else None,
                 "activation_code": pending.get(str(student.id)),
+                "login_id": student.student_code,
+                "has_login": student.student_code in login_ids,
             }
         )
 
@@ -608,6 +675,10 @@ async def add_student(
     if school is None:
         raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
 
+    password = (body.password or "").strip()
+    if password and len(password) < 8:
+        raise HTTPException(status_code=400, detail="The login password needs at least 8 characters")
+
     student = SafeLearnerStudent(
         school_id=school,
         student_code=await _next_student_code(db, school),
@@ -618,6 +689,11 @@ async def add_student(
         is_active=True,
     )
     db.add(student)
+    await db.flush()
+
+    if password:
+        await _create_student_login(db, school, student, password)
+
     await db.commit()
     return {
         "ok": True,
@@ -630,7 +706,48 @@ async def add_student(
             "device_id": None,
             "device_name": None,
             "activation_code": None,
+            "has_login": bool(password),
         },
+    }
+
+
+@router.post("/safe-learners/students/{student_id}/password")
+async def set_student_password(
+    student_id: str,
+    body: StudentPasswordIn,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create or change the login the student uses in the Safe Learners app."""
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(student_id), SafeLearnerStudent.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    password = body.password.strip()
+    user = await _find_student_login(db, school, student.student_code)
+    if user is None:
+        await _create_student_login(db, school, student, password)
+    else:
+        from app.core.security import hash_password
+
+        user.hashed_password = hash_password(password)
+        user.is_active = True
+        user.full_name = student.full_name
+    await db.commit()
+    return {
+        "ok": True,
+        "student_id": str(student.id),
+        "login_id": student.student_code,
+        "message": "Student can sign in with " + student.student_code + " and this password.",
     }
 
 
