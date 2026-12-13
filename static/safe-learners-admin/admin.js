@@ -303,7 +303,7 @@ function renderStudents() {
       <td>
         <div class="stu">
           <span class="avatar">${initials(s.full_name)}</span>
-          <div><strong>${safe(s.full_name)}</strong><span>ID ${safe(s.student_code || '')}${s.has_login ? '' : ' · no login yet'}${s.admission_no ? ' · ' + safe(s.admission_no) : ''}</span></div>
+          <div><strong>${safe(s.full_name)}</strong><span>${s.login_email ? safe(s.login_email) : 'ID ' + safe(s.student_code || '')}${s.has_login ? '' : ' · no login yet'}${s.admission_no ? ' · ' + safe(s.admission_no) : ''}</span></div>
         </div>
       </td>
       <td class="muted">${safe(s.class_name || '—')}</td>
@@ -330,6 +330,7 @@ async function addStudent(event) {
         full_name: $('#student-name').value.trim(),
         class_name: $('#student-class').value.trim(),
         admission_no: $('#student-admission').value.trim(),
+        email: $('#student-email').value.trim(),
         password: $('#student-password').value.trim(),
       }),
     });
@@ -339,7 +340,7 @@ async function addStudent(event) {
     await loadStudents();
     const added = (state.students || []).slice(-1)[0];
     toast(added
-      ? 'Student added. Login: ' + added.student_code + ' and the password you typed.'
+      ? 'Student added. Login: ' + (added.login_email || added.student_code) + ' and the password you typed.'
       : 'Student added.', 'ok');
   } catch (e) {
     note.textContent = e.message;
@@ -379,7 +380,8 @@ function openPasswordModal(studentId) {
   const student = (state.students || []).find((s) => String(s.id) === String(studentId));
   if (!student) return;
   $('#password-student').textContent = student.full_name;
-  $('#password-login-id').textContent = 'Student ID: ' + student.student_code + '. The student types this ID and the password below in the Safe Learners app.';
+  $('#password-login-id').textContent = 'Student ID: ' + student.student_code + '. The student types this ID (or their email) and the password below in the Safe Learners app.';
+  $('#password-email').value = student.login_email || '';
   $('#password-value').value = '';
   $('#password-msg').textContent = '';
   $('#password-modal').dataset.student = student.id;
@@ -395,7 +397,10 @@ async function saveStudentPassword(event) {
   try {
     const r = await api('/safe-learners/students/' + modal.dataset.student + '/password', {
       method: 'POST',
-      body: JSON.stringify({ password: $('#password-value').value.trim() }),
+      body: JSON.stringify({
+        password: $('#password-value').value.trim(),
+        email: $('#password-email').value.trim(),
+      }),
     });
     modal.hidden = true;
     $('#password-value').value = '';

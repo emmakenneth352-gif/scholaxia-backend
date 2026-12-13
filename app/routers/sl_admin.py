@@ -480,16 +480,26 @@ class StudentIn(BaseModel):
     class_name: str | None = Field(default=None, max_length=60)
     admission_no: str | None = Field(default=None, max_length=60)
     guardian_contact: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=128)
 
 
 class StudentPasswordIn(BaseModel):
     password: str = Field(min_length=8, max_length=128)
+    email: str | None = Field(default=None, max_length=255)
 
 
 def _student_login_email(school: str, student_code: str) -> str:
     """A private address the student never needs to see or type."""
     return f"{student_code.lower()}-{str(school)[:8]}@students.safelearners.local"
+
+
+def _public_student_email(value) -> str | None:
+    """Hide the private placeholder address from the dashboard."""
+    text = str(value or "").strip()
+    if not text or text.endswith("@students.safelearners.local"):
+        return None
+    return text
 
 
 async def _find_student_login(db: AsyncSession, school: str, student_code: str):
@@ -508,14 +518,30 @@ async def _find_student_login(db: AsyncSession, school: str, student_code: str):
 
 
 async def _create_student_login(
-    db: AsyncSession, school: str, student: SafeLearnerStudent, password: str
+    db: AsyncSession,
+    school: str,
+    student: SafeLearnerStudent,
+    password: str,
+    email: str | None = None,
 ) -> None:
-    """Give the student a real Scholaxia login: student code + password."""
+    """Give the student a real Scholaxia login.
+
+    With an email they sign in with email + password. Without one they sign in
+    with their Student ID instead, and a private address is used behind it.
+    """
     from app.core.security import hash_password
     from app.models.user import User, UserRole
 
+    address = (email or "").strip().lower() or _student_login_email(school, student.student_code)
+    if (email or "").strip():
+        taken = (
+            await db.execute(select(User).where(func.lower(User.email) == address))
+        ).scalar_one_or_none()
+        if taken is not None:
+            raise HTTPException(status_code=409, detail="That email already has an account. Use another one.")
+
     user = User(
-        email=_student_login_email(school, student.student_code),
+        email=address,
         hashed_password=hash_password(password),
         full_name=student.full_name,
         role=UserRole.student,
@@ -605,15 +631,15 @@ async def list_students(
 
     from app.models.user import User, UserRole
 
-    login_ids = set(
-        (
-            await db.execute(
-                select(StudentProfile.school_student_id)
-                .join(User, User.id == StudentProfile.user_id)
-                .where(User.school_id == school, User.role == UserRole.student)
-            )
-        ).scalars().all()
-    )
+    login_rows = (
+        await db.execute(
+            select(StudentProfile.school_student_id, User.email)
+            .join(User, User.id == StudentProfile.user_id)
+            .where(User.school_id == school, User.role == UserRole.student)
+        )
+    ).all()
+    login_ids = {row[0] for row in login_rows}
+    login_emails = {row[0]: row[1] for row in login_rows}
 
     codes = await _setting(db, STUDENT_CODES_KEY)
     codes = codes if isinstance(codes, dict) else {}
@@ -647,6 +673,7 @@ async def list_students(
                 "activation_code": pending.get(str(student.id)),
                 "login_id": student.student_code,
                 "has_login": student.student_code in login_ids,
+                "login_email": _public_student_email(login_emails.get(student.student_code)),
             }
         )
 
@@ -692,7 +719,7 @@ async def add_student(
     await db.flush()
 
     if password:
-        await _create_student_login(db, school, student, password)
+        await _create_student_login(db, school, student, password, body.email)
 
     await db.commit()
     return {
@@ -707,6 +734,8 @@ async def add_student(
             "device_name": None,
             "activation_code": None,
             "has_login": bool(password),
+            "login_id": student.student_code,
+            "login_email": (body.email or "").strip().lower() or None,
         },
     }
 
@@ -733,12 +762,22 @@ async def set_student_password(
         raise HTTPException(status_code=404, detail="Student not found")
 
     password = body.password.strip()
+    new_email = (body.email or "").strip().lower()
     user = await _find_student_login(db, school, student.student_code)
     if user is None:
-        await _create_student_login(db, school, student, password)
+        await _create_student_login(db, school, student, password, new_email)
     else:
         from app.core.security import hash_password
 
+        if new_email and new_email != str(user.email or "").lower():
+            from app.models.user import User as _User
+
+            taken = (
+                await db.execute(select(_User).where(func.lower(_User.email) == new_email))
+            ).scalar_one_or_none()
+            if taken is not None and str(taken.id) != str(user.id):
+                raise HTTPException(status_code=409, detail="That email already has an account. Use another one.")
+            user.email = new_email
         user.hashed_password = hash_password(password)
         user.is_active = True
         user.full_name = student.full_name
