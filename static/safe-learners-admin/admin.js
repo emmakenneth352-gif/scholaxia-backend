@@ -67,6 +67,8 @@ const DEFAULT_GUARD = {
 
 const state = {
   devices: [],
+  students: [],
+  studentDevices: [],
   alerts: [],
   pricing: [],
   subscriptions: [],
@@ -129,6 +131,11 @@ async function loadLive() {
       state.codes = r.codes || [];
       renderCodes();
     }).catch(() => {});
+    api('/safe-learners/students').then((r) => {
+      state.students = r.students || [];
+      state.studentDevices = r.devices || [];
+      renderStudents();
+    }).catch(() => {});
 
     checkActivationPin();
   } catch (e) {
@@ -148,6 +155,7 @@ function renderAll() {
   renderFeed();
   renderHealth();
   renderDevices();
+  renderStudents();
   renderRules();
   renderMonitors();
   renderLogs();
@@ -282,6 +290,110 @@ function renderDevices() {
         <button class="btn ghost small" data-act="drawer" data-id="${safe(d.id)}">Controls</button>
       </div></td>
     </tr>`).join('');
+}
+
+function renderStudents() {
+  const tbody = $('#student-table tbody');
+  if (!tbody) return;
+  const rows = state.students || [];
+  const empty = $('#student-empty');
+  if (empty) empty.hidden = rows.length > 0;
+  tbody.innerHTML = rows.map((s) => `
+    <tr data-student="${safe(s.id)}">
+      <td>
+        <div class="stu">
+          <span class="avatar">${initials(s.full_name)}</span>
+          <div><strong>${safe(s.full_name)}</strong><span>${safe(s.student_code || '')}${s.admission_no ? ' · ' + safe(s.admission_no) : ''}</span></div>
+        </div>
+      </td>
+      <td class="muted">${safe(s.class_name || '—')}</td>
+      <td>${s.device_id
+        ? '<span class="mono">' + safe(s.device_code || s.device_name || '') + '</span><br><span class="tiny muted">' + safe(s.device_name || '') + '</span>'
+        : '<span class="tiny muted">Not on a computer</span>'}</td>
+      <td>${s.device_id ? '<span class="status ' + statusClass(s.guard_status) + '">' + safe(s.guard_status || '') + '</span>' : '<span class="status inactive">—</span>'}</td>
+      <td class="right"><div class="row-actions">
+        <button class="btn ghost small" data-act="code" data-id="${safe(s.id)}">${s.activation_code ? 'Show code' : 'Activation code'}</button>
+        <button class="btn ghost small" data-act="remove-student" data-id="${safe(s.id)}">Remove</button>
+      </div></td>
+    </tr>`).join('');
+}
+
+async function addStudent(event) {
+  event.preventDefault();
+  const note = $('#student-msg');
+  note.textContent = 'Saving…';
+  try {
+    await api('/safe-learners/students', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: $('#student-name').value.trim(),
+        class_name: $('#student-class').value.trim(),
+        admission_no: $('#student-admission').value.trim(),
+      }),
+    });
+    $('#student-modal').hidden = true;
+    $('#student-form').reset();
+    note.textContent = '';
+    await loadStudents();
+    toast('Student added.', 'ok');
+  } catch (e) {
+    note.textContent = e.message;
+  }
+}
+
+async function loadStudents() {
+  try {
+    const r = await api('/safe-learners/students');
+    state.students = r.students || [];
+    state.studentDevices = r.devices || [];
+    renderStudents();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function showStudentCode(studentId) {
+  const student = (state.students || []).find((s) => String(s.id) === String(studentId));
+  if (!student) return;
+  try {
+    let code = student.activation_code;
+    let expires = '';
+    if (!code) {
+      const r = await api('/safe-learners/students/' + student.id + '/activation-code', { method: 'POST' });
+      code = r.activation_code;
+      expires = r.expires_at || '';
+      student.activation_code = code;
+      renderStudents();
+    }
+    $('#code-student').textContent = student.full_name;
+    $('#code-value').textContent = code;
+    $('#code-expiry').textContent = expires ? 'expires ' + clock(expires) : 'expires in 24 hours';
+    $('#code-modal').hidden = false;
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function removeStudent(studentId) {
+  if (!confirm('Remove this student from the register? Their computer stays activated.')) return;
+  try {
+    await api('/safe-learners/students/' + studentId, { method: 'DELETE' });
+    await loadStudents();
+    toast('Student removed.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function assignStudentToDevice(studentId) {
+  const device = state.activeDevice;
+  if (!device) return;
+  try {
+    if (studentId) {
+      await api('/safe-learners/devices/' + device.id + '/assign', {
+        method: 'POST', body: JSON.stringify({ student_id: studentId }),
+      });
+    } else {
+      await api('/safe-learners/devices/' + device.id + '/unassign', { method: 'POST' });
+    }
+    toast(studentId ? 'Student saved on this computer.' : 'Student taken off this computer.', 'ok');
+    await loadLive();
+    renderAll();
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 function renderRules() {
@@ -502,6 +614,14 @@ function openDrawer(device) {
   $('#ticket-box').hidden = true;
   $('#drawer-monitor').checked = !!(state.monitor[device.id] || device.active_monitoring);
   $$('#drawer-lock-seg button').forEach((b) => b.classList.toggle('active', b.dataset.cmd === (device.state === 'LOCKED' ? 'LOCK_NOW' : 'UNLOCK_NOW')));
+  const select = $('#drawer-student-select');
+  if (select) {
+    const current = (state.students || []).find((s) => String(s.device_id || '') === String(device.id));
+    select.innerHTML = '<option value="">No student</option>' + (state.students || []).map((s) =>
+      '<option value="' + safe(s.id) + '">' + safe(s.full_name) + (s.class_name ? ' · ' + safe(s.class_name) : '') + '</option>'
+    ).join('');
+    select.value = current ? current.id : '';
+  }
   $('#drawer-overlay').hidden = false;
   $('#device-drawer').hidden = false;
   void sub;
@@ -788,6 +908,34 @@ function bind() {
   $('#btn-refresh').addEventListener('click', async () => { await loadLive(); renderAll(); toast('Dashboard refreshed.', 'ok'); });
   $('#btn-export-logs').addEventListener('click', exportLogs);
   $('#btn-new-pairing').addEventListener('click', generatePairingCode);
+
+  // Students
+  $('#btn-add-student').addEventListener('click', () => {
+    $('#student-msg').textContent = '';
+    $('#student-modal').hidden = false;
+    $('#student-name').focus();
+  });
+  $('#student-cancel').addEventListener('click', () => { $('#student-modal').hidden = true; });
+  $('#student-form').addEventListener('submit', addStudent);
+  $('#student-table').addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-act]');
+    if (!btn) return;
+    if (btn.dataset.act === 'code') showStudentCode(btn.dataset.id);
+    if (btn.dataset.act === 'remove-student') removeStudent(btn.dataset.id);
+  });
+  $('#code-close').addEventListener('click', () => { $('#code-modal').hidden = true; });
+  $('#code-modal').addEventListener('click', (event) => {
+    if (event.target.id === 'code-modal') $('#code-modal').hidden = true;
+  });
+  $('#btn-copy-student-code').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('#code-value').textContent);
+      toast('Activation code copied.', 'ok');
+    } catch (e) { toast('Could not copy. Select the code by hand.', 'error'); }
+  });
+  $('#btn-assign-student').addEventListener('click', () => {
+    assignStudentToDevice($('#drawer-student-select').value);
+  });
 
   // Device table -> drawer
   $('#device-table').addEventListener('click', (event) => {

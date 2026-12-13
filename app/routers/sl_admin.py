@@ -469,6 +469,358 @@ async def set_activation_pin(
     return {"ok": True, "has_pin": True, "school_id": school}
 
 
+# ---------------------------------------------------------------- students
+
+STUDENT_CODES_KEY = "safe_learners_student_codes"
+STUDENT_CODE_TTL = timedelta(hours=24)
+
+
+class StudentIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    class_name: str | None = Field(default=None, max_length=60)
+    admission_no: str | None = Field(default=None, max_length=60)
+    guardian_contact: str | None = Field(default=None, max_length=120)
+
+
+async def _next_student_code(db: AsyncSession, school: str) -> str:
+    total = int(
+        (
+            await db.execute(
+                select(func.count(SafeLearnerStudent.id)).where(SafeLearnerStudent.school_id == school)
+            )
+        ).scalar_one()
+    )
+    for offset in range(1, 5000):
+        candidate = f"STU-{total + offset:05d}"
+        taken = (
+            await db.execute(
+                select(SafeLearnerStudent.id).where(
+                    SafeLearnerStudent.school_id == school,
+                    SafeLearnerStudent.student_code == candidate,
+                )
+            )
+        ).scalar_one_or_none()
+        if taken is None:
+            return candidate
+    raise HTTPException(status_code=503, detail="Could not allocate a student number")
+
+
+def _iso_to_dt(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+@router.get("/safe-learners/students")
+async def list_students(
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """The school register plus the computer each student sits at."""
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+
+    students = (
+        await db.execute(
+            select(SafeLearnerStudent)
+            .where(SafeLearnerStudent.school_id == school)
+            .order_by(SafeLearnerStudent.created_at.asc())
+        )
+    ).scalars().all()
+    devices = (
+        await db.execute(
+            select(EnrolledDevice).where(
+                EnrolledDevice.school_id == school, EnrolledDevice.is_active.is_(True)
+            )
+        )
+    ).scalars().all()
+    assignments = (
+        await db.execute(
+            select(SafeLearnerAssignment).where(
+                SafeLearnerAssignment.school_id == school,
+                SafeLearnerAssignment.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+
+    device_map = {str(row.id): row for row in devices}
+    by_student = {str(link.student_id): link for link in assignments}
+
+    codes = await _setting(db, STUDENT_CODES_KEY)
+    codes = codes if isinstance(codes, dict) else {}
+    now = _now()
+    pending = {}
+    for code, info in codes.items():
+        if not isinstance(info, dict) or str(info.get("school_id")) != school:
+            continue
+        expires = _iso_to_dt(info.get("expires_at"))
+        if expires is not None and expires < now:
+            continue
+        pending[str(info.get("student_id"))] = code
+
+    out = []
+    for student in students:
+        link = by_student.get(str(student.id))
+        device = device_map.get(str(link.device_id)) if link is not None else None
+        out.append(
+            {
+                "id": str(student.id),
+                "student_code": student.student_code,
+                "full_name": student.full_name,
+                "class_name": student.class_name,
+                "admission_no": student.admission_no,
+                "guardian_contact": student.guardian_contact,
+                "is_active": bool(student.is_active),
+                "device_id": str(device.id) if device is not None else None,
+                "device_name": device.display_name if device is not None else None,
+                "device_code": device.device_code if device is not None else None,
+                "guard_status": _device_status(device) if device is not None else None,
+                "activation_code": pending.get(str(student.id)),
+            }
+        )
+
+    return {
+        "students": out,
+        "devices": [
+            {
+                "id": str(device.id),
+                "display_name": device.display_name,
+                "device_code": device.device_code,
+                "guard_status": _device_status(device),
+            }
+            for device in devices
+        ],
+    }
+
+
+@router.post("/safe-learners/students", status_code=201)
+async def add_student(
+    body: StudentIn,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Put one student on the school register."""
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+
+    student = SafeLearnerStudent(
+        school_id=school,
+        student_code=await _next_student_code(db, school),
+        full_name=body.full_name.strip()[:160],
+        class_name=(body.class_name or "").strip()[:60] or None,
+        admission_no=(body.admission_no or "").strip()[:60] or None,
+        guardian_contact=(body.guardian_contact or "").strip()[:120] or None,
+        is_active=True,
+    )
+    db.add(student)
+    await db.commit()
+    return {
+        "ok": True,
+        "student": {
+            "id": str(student.id),
+            "student_code": student.student_code,
+            "full_name": student.full_name,
+            "class_name": student.class_name,
+            "admission_no": student.admission_no,
+            "device_id": None,
+            "device_name": None,
+            "activation_code": None,
+        },
+    }
+
+
+@router.post("/safe-learners/students/{student_id}/activation-code")
+async def student_activation_code(
+    student_id: str,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Give this student a 6-digit code that activates a computer for them."""
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(student_id), SafeLearnerStudent.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    codes = await _setting(db, STUDENT_CODES_KEY)
+    codes = dict(codes) if isinstance(codes, dict) else {}
+    now = _now()
+    # Drop this student's old code and every expired code.
+    codes = {
+        code: info
+        for code, info in codes.items()
+        if isinstance(info, dict)
+        and str(info.get("student_id")) != str(student.id)
+        and (_iso_to_dt(info.get("expires_at")) or now) > now
+    }
+    for _ in range(40):
+        code = f"{secrets.randbelow(900000) + 100000}"
+        if code not in codes:
+            break
+    else:
+        raise HTTPException(status_code=503, detail="Could not allocate an activation code")
+
+    expires = now + STUDENT_CODE_TTL
+    codes[code] = {
+        "school_id": school,
+        "student_id": str(student.id),
+        "expires_at": _iso(expires),
+    }
+    await _save_setting(db, STUDENT_CODES_KEY, codes)
+    return {
+        "ok": True,
+        "student_id": str(student.id),
+        "student_name": student.full_name,
+        "activation_code": code,
+        "expires_at": _iso(expires),
+        "instruction": (
+            "Open Safe Learners on the student's computer, go to This PC, type this code in the "
+            "Activation box and press Activate. The computer joins your school and this student is "
+            "put on it."
+        ),
+    }
+
+
+@router.delete("/safe-learners/students/{student_id}")
+async def remove_student(
+    student_id: str,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(student_id), SafeLearnerStudent.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    student.is_active = False
+    student.updated_at = _now()
+    links = (
+        await db.execute(
+            select(SafeLearnerAssignment).where(
+                SafeLearnerAssignment.student_id == student.id,
+                SafeLearnerAssignment.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    for link in links:
+        link.is_active = False
+        link.ended_at = _now()
+    await db.commit()
+    return {"ok": True}
+
+
+class AssignIn(BaseModel):
+    student_id: str = Field(min_length=6, max_length=64)
+
+
+@router.post("/safe-learners/devices/{device_id}/assign")
+async def assign_student(
+    device_id: str,
+    body: AssignIn,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Put one student on one computer. The old links are ended, not deleted."""
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    device = (
+        await db.execute(
+            select(EnrolledDevice).where(
+                EnrolledDevice.id == str(device_id), EnrolledDevice.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if device is None:
+        raise HTTPException(status_code=404, detail="Computer not found")
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(body.student_id), SafeLearnerStudent.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    now = _now()
+    open_links = (
+        await db.execute(
+            select(SafeLearnerAssignment).where(
+                SafeLearnerAssignment.is_active.is_(True),
+                (SafeLearnerAssignment.device_id == device.id)
+                | (SafeLearnerAssignment.student_id == student.id),
+            )
+        )
+    ).scalars().all()
+    for link in open_links:
+        link.is_active = False
+        link.ended_at = now
+
+    db.add(
+        SafeLearnerAssignment(
+            school_id=school,
+            student_id=student.id,
+            device_id=device.id,
+            context="classroom",
+            assigned_by=str(current_user.get("email") or current_user.get("sub") or "admin"),
+            is_active=True,
+        )
+    )
+    await db.commit()
+    return {
+        "ok": True,
+        "device_id": str(device.id),
+        "student_id": str(student.id),
+        "student_name": student.full_name,
+    }
+
+
+@router.post("/safe-learners/devices/{device_id}/unassign")
+async def unassign_student(
+    device_id: str,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    links = (
+        await db.execute(
+            select(SafeLearnerAssignment).where(
+                SafeLearnerAssignment.device_id == str(device_id),
+                SafeLearnerAssignment.school_id == school,
+                SafeLearnerAssignment.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    for link in links:
+        link.is_active = False
+        link.ended_at = _now()
+    await db.commit()
+    return {"ok": True, "ended": len(links)}
+
+
 class ActivateIn(BaseModel):
     pin: str = Field(min_length=6, max_length=6)
     hardware_uuid: str = Field(min_length=4, max_length=120)
@@ -497,8 +849,19 @@ async def activate_with_pin(
             if record["hash"] == _pin_hash(pin, record["salt"]):
                 school = school_id
                 break
+
+    # A student code also activates a computer, and puts that student on it.
+    student_hit: dict | None = None
     if school is None:
-        raise HTTPException(status_code=404, detail="That activation PIN is not correct.")
+        stored_codes = await _setting(db, STUDENT_CODES_KEY)
+        if isinstance(stored_codes, dict) and pin in stored_codes:
+            info = stored_codes.get(pin)
+            expires = _iso_to_dt(info.get("expires_at")) if isinstance(info, dict) else None
+            if isinstance(info, dict) and (expires is None or expires > _now()):
+                school = str(info.get("school_id") or "") or None
+                student_hit = info
+    if school is None:
+        raise HTTPException(status_code=404, detail="That activation PIN or student code is not correct.")
 
     existing = (
         await db.execute(
@@ -528,6 +891,39 @@ async def activate_with_pin(
         last_seen_at=_now(),
     )
     db.add(device)
+    await db.flush()
+
+    student_name = None
+    if student_hit is not None:
+        student = (
+            await db.execute(
+                select(SafeLearnerStudent).where(
+                    SafeLearnerStudent.id == str(student_hit.get("student_id")),
+                    SafeLearnerStudent.school_id == school,
+                )
+            )
+        ).scalar_one_or_none()
+        if student is not None:
+            student_name = student.full_name
+            db.add(
+                SafeLearnerAssignment(
+                    school_id=school,
+                    student_id=student.id,
+                    device_id=device.id,
+                    context="classroom",
+                    assigned_by="activation code",
+                    is_active=True,
+                )
+            )
+        stored_codes = await _setting(db, STUDENT_CODES_KEY)
+        if isinstance(stored_codes, dict) and pin in stored_codes:
+            stored_codes.pop(pin, None)
+            row = (
+                await db.execute(select(PlatformSetting).where(PlatformSetting.key == STUDENT_CODES_KEY))
+            ).scalar_one_or_none()
+            if row is not None:
+                row.value = json.dumps(stored_codes)
+
     await db.commit()
 
     return {
@@ -538,6 +934,7 @@ async def activate_with_pin(
         "totp_recovery_secret": secret,
         "school_id": school,
         "school_name": await _school_name(db, school),
+        "student_name": student_name,
         "state": device.state,
         "policy_version": device.policy_version,
         "api_base_url": _api_base(request),

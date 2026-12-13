@@ -207,9 +207,29 @@
           </div>
           <div class="head-actions">
             <input class="input" id="device-filter" type="search" placeholder="Filter by name, email or Device ID…" />
-            <button class="btn primary" id="btn-new-pairing">+ Pairing code</button>
+            <button class="btn primary" id="btn-add-student">+ Add student</button>
+            <button class="btn ghost" id="btn-new-pairing">+ Pairing code</button>
           </div>
         </div>
+
+        <article class="card table-card">
+          <div class="card-head">
+            <div><h2>Students</h2><p class="muted small">Add a student, then give them an activation code for their computer.</p></div>
+          </div>
+          <table class="table" id="student-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Class</th>
+                <th>Computer</th>
+                <th>Guard service</th>
+                <th class="right">Activation</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="empty" id="student-empty" hidden>No students yet. Press "Add student" to start.</p>
+        </article>
 
         <div class="card table-card">
           <table class="table" id="device-table">
@@ -485,6 +505,16 @@
     <div class="drawer-student" id="drawer-student"></div>
 
     <section class="drawer-block">
+      <h3>Student on this computer</h3>
+      <select class="input" id="drawer-student-select">
+        <option value="">No student</option>
+      </select>
+      <div class="card-foot">
+        <button class="btn primary small" id="btn-assign-student">Save student</button>
+      </div>
+    </section>
+
+    <section class="drawer-block">
       <h3>Remote lock / study mode</h3>
       <div class="segment" id="drawer-lock-seg">
         <button data-cmd="LOCK_NOW">Lock now</button>
@@ -592,6 +622,40 @@
       <button class="btn ghost" type="button" id="pin-cancel-2" onclick="document.getElementById('pin-modal').hidden=true">Later</button>
     </div>
   </form>
+</div>
+
+<!-- ───────── Add student ───────── -->
+<div class="modal" id="student-modal" hidden>
+  <form class="modal-card pin-modal" id="student-form">
+    <div class="modal-head">
+      <div><span class="tiny muted">School register</span><h2>Add a student</h2></div>
+      <button class="icon-btn" type="button" id="student-cancel">✕</button>
+    </div>
+    <label class="field"><span>Full name</span><input class="input" id="student-name" maxlength="160" required /></label>
+    <label class="field"><span>Class</span><input class="input" id="student-class" maxlength="60" placeholder="e.g. SS2" /></label>
+    <label class="field"><span>Admission number (optional)</span><input class="input" id="student-admission" maxlength="60" /></label>
+    <p class="tiny auth-msg" id="student-msg"></p>
+    <div class="card-foot">
+      <button class="btn primary" type="submit">Add student</button>
+    </div>
+  </form>
+</div>
+
+<!-- ───────── Student activation code ───────── -->
+<div class="modal" id="code-modal" hidden>
+  <div class="modal-card pin-modal">
+    <div class="modal-head">
+      <div><span class="tiny muted">Activation</span><h2 id="code-student">Student</h2></div>
+      <button class="icon-btn" type="button" id="code-close">✕</button>
+    </div>
+    <p class="tiny muted">Type this code in Safe Learners on the student's computer: This PC → Activation. The computer joins your school and this student is put on it. The code works once and expires after 24 hours.</p>
+    <div class="pair-code" id="code-box">
+      <span class="tiny muted">Activation code</span>
+      <strong id="code-value">000000</strong>
+      <span class="tiny muted" id="code-expiry"></span>
+      <button class="btn ghost small" type="button" id="btn-copy-student-code">Copy</button>
+    </div>
+  </div>
 </div>
 
 <!-- ───────── Toasts ───────── -->
