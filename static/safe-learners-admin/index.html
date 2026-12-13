@@ -419,7 +419,7 @@
           <div class="card-head">
             <div>
               <h2>Activation PIN</h2>
-              <p class="muted small">The 6-digit code your students type in the Safe Learners app to activate a computer.</p>
+              <p class="muted small">An extra 6-digit code. You do not need it now: press Activate on a student, and their sign-in joins the computer to your school.</p>
             </div>
             <span class="status missing" id="pin-state">Checking…</span>
           </div>
@@ -434,6 +434,21 @@
             </div>
             <button class="btn primary" id="btn-pin-change">Set or change PIN</button>
           </div>
+        </article>
+
+        <article class="card mt">
+          <div class="card-head">
+            <div>
+              <h2>Change your password</h2>
+              <p class="muted small">Your sign-in password for this dashboard. No email code is needed.</p>
+            </div>
+          </div>
+          <form class="inline-form" id="password-form">
+            <input class="input" id="password-current" type="password" autocomplete="current-password" placeholder="Current password" required />
+            <input class="input" id="password-new" type="password" autocomplete="new-password" placeholder="New password (8 or more characters)" required />
+            <button class="btn primary" type="submit">Save new password</button>
+          </form>
+          <p class="tiny auth-msg" id="password-msg"></p>
         </article>
 
         <div class="grid-2">

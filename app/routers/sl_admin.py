@@ -480,6 +480,32 @@ class AllowIn(BaseModel):
     allowed: bool = True
 
 
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+@router.post("/safe-learners/change-password")
+async def change_admin_password(
+    body: ChangePasswordIn,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change the signed-in admin's password. No email code is needed."""
+    from uuid import UUID as _UUID
+
+    from app.core.security import hash_password, verify_password
+
+    user = await db.get(User, _UUID(str(current_user.get("sub"))))
+    if user is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if not verify_password(body.current_password, user.hashed_password or ""):
+        raise HTTPException(status_code=400, detail="The current password is not correct.")
+    user.hashed_password = hash_password(body.new_password)
+    await db.commit()
+    return {"ok": True, "message": "Password changed. Use the new password next time."}
+
+
 class StudentIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
     class_name: str | None = Field(default=None, max_length=60)

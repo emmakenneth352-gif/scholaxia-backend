@@ -1191,6 +1191,28 @@ function bindAuth() {
     }
   });
 
+  const pwForm = $('#password-form');
+  if (pwForm) {
+    pwForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const msg = $('#password-msg');
+      const current = $('#password-current').value;
+      const next = $('#password-new').value;
+      if (next.length < 8) { msg.textContent = 'Use at least 8 characters for the new password.'; return; }
+      try {
+        const r = await api('/safe-learners/change-password', {
+          method: 'POST',
+          body: JSON.stringify({ current_password: current, new_password: next }),
+        });
+        pwForm.reset();
+        msg.textContent = (r && r.message) || 'Password changed.';
+        toast('Password changed.', 'ok');
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    });
+  }
+
   $('#show-signup').addEventListener('click', () => {
     $('#signup-msg').textContent = '';
     showAuthPanel('signup');
