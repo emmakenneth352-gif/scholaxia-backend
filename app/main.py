@@ -45,7 +45,7 @@ from app.routers import affiliate
 from app.routers import membership
 from app.routers import feature_access
 from app.routers import devices
-from app.routers import safe_learners
+from app.routers import safe_learners, sl_admin
 from app.websockets.live_class_ws import live_class_endpoint
 
 
@@ -164,6 +164,10 @@ app.include_router(profiles.router, prefix="/api/v1")
 app.include_router(safe_learners.router, prefix="/api/v1")
 app.include_router(safe_learners.device_router, prefix="/api/v1")
 app.include_router(safe_learners.stream_router, prefix="/api/v1")
+# Safe Learners Admin Control Dashboard: spec paths without /v1.
+app.include_router(sl_admin.router, prefix="/api")
+# The product spec calls the live relay WS /ws/monitoring; keep that exact path.
+app.add_api_websocket_route("/ws/monitoring", sl_admin.monitoring_socket)
 
 
 @app.websocket("/ws/live-class/{room_id}")
@@ -351,6 +355,19 @@ async def app_home_redirect():
     return RedirectResponse(url="/app/", status_code=307)
 
 
+@app.get("/subscribe", include_in_schema=False)
+async def subscribe_redirect():
+    """Safe Learners desktop opens this page to pay the monthly membership."""
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(url="/subscribe.html", status_code=307)
+
+
+@app.get("/subscribe.html", include_in_schema=False)
+async def subscribe_page():
+    return _static_file("subscribe.html")
+
+
 @app.get("/exam")
 async def exam_home_redirect():
     from fastapi.responses import RedirectResponse
@@ -409,6 +426,15 @@ if ADMIN_STATIC_DIR.is_dir():
         "/admin",
         StaticFiles(directory=str(ADMIN_STATIC_DIR), html=True),
         name="admin_ui",
+    )
+
+# Safe Learners Admin Control Dashboard: /safe-learners-admin/
+SL_ADMIN_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "safe-learners-admin"
+if SL_ADMIN_STATIC_DIR.is_dir():
+    app.mount(
+        "/safe-learners-admin",
+        StaticFiles(directory=str(SL_ADMIN_STATIC_DIR), html=True),
+        name="sl_admin_ui",
     )
 
 

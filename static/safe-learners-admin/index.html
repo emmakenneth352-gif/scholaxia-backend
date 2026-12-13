@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners — Admin Control</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="admin.css" />
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ───────────── Sidebar ───────────── -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+          <path d="M16 3 27 7v9c0 6.4-4.6 11.6-11 13-6.4-1.4-11-6.6-11-13V7l11-4Z" fill="#8FE3B0"/>
+          <path d="m11 16 3.6 3.6L21.5 12" stroke="#06401B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <strong>Safe Learners</strong>
+        <span>Admin Control</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <p class="nav-label">Command</p>
+      <button class="nav-item active" data-page="overview">
+        <span class="nav-ico">▦</span> Overview
+      </button>
+      <button class="nav-item" data-page="devices">
+        <span class="nav-ico">▤</span> Students &amp; Devices
+        <span class="nav-count" id="nav-device-count">0</span>
+      </button>
+      <button class="nav-item" data-page="rules">
+        <span class="nav-ico">⌘</span> Browser &amp; App Rules
+      </button>
+      <button class="nav-item" data-page="monitoring">
+        <span class="nav-ico">◎</span> Live Monitoring &amp; Reports
+      </button>
+      <p class="nav-label">Business</p>
+      <button class="nav-item" data-page="pricing">
+        <span class="nav-ico">₦</span> Subscription &amp; Pricing
+      </button>
+      <button class="nav-item" data-page="settings">
+        <span class="nav-ico">⚙</span> Schools &amp; Settings
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="guard-pill">
+        <span class="dot live"></span> Guard network healthy
+      </div>
+      <div class="admin-chip">
+        <span class="avatar" id="admin-avatar">A</span>
+        <div>
+          <strong id="admin-name">Divine Light Admin</strong>
+          <span id="admin-email">admin@divine-light.example.com</span>
+        </div>
+      </div>
+      <button class="btn ghost small" id="btn-logout">Sign out</button>
+    </div>
+  </aside>
+
+  <!-- ───────────── Main ───────────── -->
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="btn-menu" aria-label="Open menu">☰</button>
+      <div class="search">
+        <span class="search-ico">⌕</span>
+        <input id="global-search" type="search" placeholder="Search student name, email or Device ID…" autocomplete="off" />
+        <kbd>⌘K</kbd>
+      </div>
+      <div class="top-actions">
+        <span class="pill online" id="online-pill"><span class="dot live"></span> <b id="online-count">0</b> active devices</span>
+        <div class="bell-wrap">
+          <button class="icon-btn" id="btn-bell" aria-label="Alert notifications">🔔<span class="bell-badge" id="bell-badge">0</span></button>
+          <div class="dd bell-dd" id="bell-dd">
+            <div class="dd-head"><strong>Tamper alerts</strong><span class="tiny muted">last 24 h</span></div>
+            <div id="bell-list" class="dd-body"></div>
+          </div>
+        </div>
+        <div class="profile-wrap">
+          <button class="profile-btn" id="btn-profile">
+            <span class="avatar">A</span>
+            <span class="profile-meta"><strong>Admin</strong><small>Super admin</small></span>
+            <span class="chev">▾</span>
+          </button>
+          <div class="dd profile-dd" id="profile-dd">
+            <button data-page="settings">School settings</button>
+            <button data-page="pricing">Pricing</button>
+            <button id="dd-logout">Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+
+      <!-- ───────── Overview ───────── -->
+      <section class="page active" id="page-overview">
+        <div class="page-head">
+          <div>
+            <h1>Command Center</h1>
+            <p class="sub">Live fleet health, tamper alerts and quick actions for every protected computer.</p>
+          </div>
+          <div class="head-actions">
+            <span class="pill soft" id="overview-sync">Updated just now</span>
+            <button class="btn ghost" id="btn-refresh">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="kpi-grid">
+          <article class="kpi">
+            <span class="kpi-ico mint">👥</span>
+            <div>
+              <p class="kpi-label">Total enrolled students</p>
+              <p class="kpi-value" id="kpi-students">—</p>
+              <p class="kpi-note">on the school register</p>
+            </div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico green">💻</span>
+            <div>
+              <p class="kpi-label">Online study devices</p>
+              <p class="kpi-value" id="kpi-online">—</p>
+              <p class="kpi-note" id="kpi-online-note">of 0 computers</p>
+            </div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico amber">🛡</span>
+            <div>
+              <p class="kpi-label">Blocked bypass attempts today</p>
+              <p class="kpi-value" id="kpi-blocked">—</p>
+              <p class="kpi-note">in the last 24 hours</p>
+            </div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico coral">₦</span>
+            <div>
+              <p class="kpi-label">Monthly subscription revenue</p>
+              <p class="kpi-value" id="kpi-revenue">—</p>
+              <p class="kpi-note" id="kpi-revenue-note">from 0 active plans</p>
+            </div>
+          </article>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Live tamper &amp; security feed</h2>
+                <p class="muted small">Pushed from SafeLearnersGuard.exe on every computer.</p>
+              </div>
+              <span class="pill soft live-pill"><span class="dot live"></span> Streaming</span>
+            </div>
+            <div class="feed" id="security-feed"></div>
+          </article>
+
+          <div class="stack">
+            <article class="card">
+              <div class="card-head"><h2>Quick actions</h2></div>
+              <div class="quick-actions">
+                <button class="quick" id="qa-pair">
+                  <span class="quick-ico">🔑</span>
+                  <span><strong>Generate pairing code</strong><small>Bind a new laptop to the school</small></span>
+                  <span class="arrow">→</span>
+                </button>
+                <button class="quick" id="qa-broadcast">
+                  <span class="quick-ico">🗓</span>
+                  <span><strong>Broadcast study schedule</strong><small>Push this week's lock hours to all PCs</small></span>
+                  <span class="arrow">→</span>
+                </button>
+                <button class="quick danger" id="qa-lockall">
+                  <span class="quick-ico">🔒</span>
+                  <span><strong>Emergency lock all devices</strong><small>Lock every computer in the school now</small></span>
+                  <span class="arrow">→</span>
+                </button>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h2>Fleet health</h2>
+                <a class="link" data-page="devices">View all →</a>
+              </div>
+              <div class="health">
+                <div class="health-row"><span>Protected</span><div class="bar"><i id="health-protected" style="width:0%"></i></div><b id="health-protected-n">0</b></div>
+                <div class="health-row"><span>Offline</span><div class="bar amber"><i id="health-offline" style="width:0%"></i></div><b id="health-offline-n">0</b></div>
+                <div class="health-row"><span>Service missing</span><div class="bar coral"><i id="health-missing" style="width:0%"></i></div><b id="health-missing-n">0</b></div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────── Devices ───────── -->
+      <section class="page" id="page-devices">
+        <div class="page-head">
+          <div>
+            <h1>Students &amp; Devices</h1>
+            <p class="sub">Every paired computer, who sits at it, and the guard state right now.</p>
+          </div>
+          <div class="head-actions">
+            <input class="input" id="device-filter" type="search" placeholder="Filter by name, email or Device ID…" />
+            <button class="btn primary" id="btn-new-pairing">+ Pairing code</button>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <table class="table" id="device-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Device ID</th>
+                <th>Guard service</th>
+                <th>Subscription</th>
+                <th>Last sync</th>
+                <th class="right">Controls</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="empty" id="device-empty" hidden>No devices match your search.</p>
+        </div>
+      </section>
+
+      <!-- ───────── Rules ───────── -->
+      <section class="page" id="page-rules">
+        <div class="page-head">
+          <div>
+            <h1>Browser &amp; App Rules</h1>
+            <p class="sub">What the study browser may open, and which programs may run beside it.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btn-rules-reset">Reset</button>
+            <button class="btn primary" id="btn-rules-save">Save &amp; push policy</button>
+          </div>
+        </div>
+
+        <div class="grid-2 rules-grid">
+          <article class="card">
+            <div class="card-head">
+              <div><h2>Website whitelist</h2><p class="muted small">Only these domains open in the restricted browser.</p></div>
+            </div>
+            <div class="chips" id="domain-chips"></div>
+            <form class="inline-form" id="domain-form">
+              <input class="input" id="domain-input" placeholder="e.g. khanacademy.org" />
+              <button class="btn primary" type="submit">Add domain</button>
+            </form>
+
+            <h3 class="mt">Strict rules</h3>
+            <div class="toggles" id="strict-toggles">
+              <label class="toggle-row">
+                <span><strong>Block external links</strong><small>Stop links that leave an approved domain.</small></span>
+                <input type="checkbox" data-rule="block_external_links" />
+                <i></i>
+              </label>
+              <label class="toggle-row">
+                <span><strong>Block downloads</strong><small>No file downloads from the study browser.</small></span>
+                <input type="checkbox" data-rule="block_downloads" />
+                <i></i>
+              </label>
+              <label class="toggle-row">
+                <span><strong>Disable DevTools / Inspect</strong><small>Close the developer tools and view-source.</small></span>
+                <input type="checkbox" data-rule="disable_devtools" />
+                <i></i>
+              </label>
+              <label class="toggle-row">
+                <span><strong>YouTube embed-only mode</strong><small>Lesson videos play inside pages; youtube.com stays blocked.</small></span>
+                <input type="checkbox" data-rule="youtube_embed_only" />
+                <i></i>
+              </label>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h2>Windows application allowlist</h2><p class="muted small">Games, Chrome, Edge and the Store stay blocked by default.</p></div>
+            </div>
+            <div class="applist" id="app-list"></div>
+            <form class="inline-form" id="app-form">
+              <input class="input" id="app-input" placeholder="C:/Program Files/App/app.exe" />
+              <button class="btn primary" type="submit">Allow app</button>
+            </form>
+          </article>
+        </div>
+
+        <article class="card mt">
+          <div class="card-head">
+            <div><h2>Study schedule</h2><p class="muted small">Lock hours sync to This PC → School Schedule on every device.</p></div>
+            <span class="pill soft" id="schedule-summary">Mon–Fri, 08:00–16:00</span>
+          </div>
+          <div class="timetable" id="timetable"></div>
+          <div class="schedule-foot">
+            <label class="field"><span>Evening homework lock</span>
+              <div class="range"><input type="time" id="hw-start" /> <span>to</span> <input type="time" id="hw-end" /></div>
+            </label>
+            <label class="field"><span>Time zone</span><input class="input" id="tz" value="Africa/Lagos" /></label>
+            <button class="btn ghost" id="btn-schedule-save">Save schedule</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- ───────── Monitoring ───────── -->
+      <section class="page" id="page-monitoring">
+        <div class="page-head">
+          <div>
+            <h1>Live Monitoring &amp; Reports</h1>
+            <p class="sub">Activate proctoring per computer, watch the live stream, and export the day's evidence.</p>
+          </div>
+          <div class="head-actions">
+            <span class="pill amber" id="monitor-count">0 screens watched</span>
+            <button class="btn ghost" id="btn-export-logs">↓ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="monitor-grid" id="monitor-grid"></div>
+
+        <article class="card mt">
+          <div class="card-head">
+            <div><h2>Tamper &amp; activity log</h2><p class="muted small">Blocked sites, blocked .exe launches, focus loss and daily study hours.</p></div>
+            <select class="input slim" id="log-filter">
+              <option value="all">All events</option>
+              <option value="browser">Browser</option>
+              <option value="windows">Windows</option>
+              <option value="guard">Guard</option>
+              <option value="physical">USB / physical</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="log-table">
+              <thead>
+                <tr><th>Time</th><th>Student</th><th>Device</th><th>Event</th><th>Result</th><th>Study minutes</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ───────── Pricing ───────── -->
+      <section class="page" id="page-pricing">
+        <div class="page-head">
+          <div>
+            <h1>Subscription &amp; Pricing</h1>
+            <p class="sub">Change a price here and every desktop Subscription screen shows the new amount.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btn-pricing-reload">Reload</button>
+            <button class="btn primary" id="btn-pricing-save">Save prices</button>
+          </div>
+        </div>
+
+        <div class="plan-grid" id="plan-grid"></div>
+
+        <div class="grid-2 mt">
+          <article class="card">
+            <div class="card-head">
+              <div><h2>Student subscriptions</h2><p class="muted small">Activate or extend a plan for cash and bank-transfer school payments.</p></div>
+              <input class="input slim" id="sub-search" type="search" placeholder="Search student…" />
+            </div>
+            <div class="table-wrap tall">
+              <table class="table" id="sub-table">
+                <thead><tr><th>Student</th><th>Plan</th><th>Status</th><th>Expires</th><th class="right">Action</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h2>Payment ledger</h2><p class="muted small">Paystack and Flutterwave transactions.</p></div>
+            </div>
+            <div class="table-wrap tall">
+              <table class="table" id="pay-table">
+                <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Paid</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ───────── Settings ───────── -->
+      <section class="page" id="page-settings">
+        <div class="page-head">
+          <div>
+            <h1>Schools &amp; Settings</h1>
+            <p class="sub">Your activation PIN, pairing codes, guard defaults and the admin PIN policy for every computer.</p>
+          </div>
+        </div>
+
+        <article class="card pin-card">
+          <div class="card-head">
+            <div>
+              <h2>Activation PIN</h2>
+              <p class="muted small">The 6-digit code your students type in the Safe Learners app to activate a computer.</p>
+            </div>
+            <span class="status missing" id="pin-state">Checking…</span>
+          </div>
+          <div class="pin-row">
+            <div class="pin-box">
+              <span class="tiny muted">Activated computers</span>
+              <strong id="pin-devices">0</strong>
+            </div>
+            <div class="pin-copy">
+              <strong>How it works</strong>
+              <p class="tiny muted" id="pin-note">Create the 6-digit PIN first. You cannot activate a computer without it.</p>
+            </div>
+            <button class="btn primary" id="btn-pin-change">Set or change PIN</button>
+          </div>
+        </article>
+
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div><h2>School &amp; device pairing</h2><p class="muted small">Enter the code on This PC → Activation to bind a laptop.</p></div>
+              <button class="btn primary" id="btn-pair-generate">Generate code</button>
+            </div>
+            <div class="pair-code" id="pair-code-box" hidden>
+              <span class="tiny muted">Pairing code</span>
+              <strong id="pair-code-value">000000</strong>
+              <span class="tiny muted" id="pair-code-expiry"></span>
+              <button class="btn ghost small" id="btn-copy-code">Copy</button>
+            </div>
+            <div class="table-wrap">
+              <table class="table" id="codes-table">
+                <thead><tr><th>Code</th><th>Created</th><th>Expires</th><th>Used</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><div><h2>Global guard settings</h2><p class="muted small">Defaults applied to every guard unless a school overrides them.</p></div></div>
+            <div class="form-grid">
+              <label class="field"><span>Offline grace period (hours)</span><input class="input" id="set-grace" type="number" min="1" max="720" /></label>
+              <label class="field"><span>Tamper screenshot sensitivity</span>
+                <select class="input" id="set-sensitivity">
+                  <option value="low">Low — only serious events</option>
+                  <option value="medium">Medium — blocked sites and apps</option>
+                  <option value="high">High — every focus change</option>
+                </select>
+              </label>
+              <label class="field"><span>Master unlock PIN policy</span>
+                <select class="input" id="set-pin">
+                  <option value="school_admin">School admin only</option>
+                  <option value="parent">Parent guardian</option>
+                  <option value="ticket">Unlock ticket only</option>
+                </select>
+              </label>
+              <label class="field"><span>Unlock ticket lifetime (minutes)</span><input class="input" id="set-ticket-min" type="number" min="5" max="240" /></label>
+              <label class="field"><span>Screenshot retention (days)</span><input class="input" id="set-retention" type="number" min="1" max="365" /></label>
+            </div>
+            <div class="card-foot">
+              <button class="btn primary" id="btn-settings-save">Save settings</button>
+              <span class="tiny muted" id="settings-note"></span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ───────── Device drawer ───────── -->
+<div class="overlay" id="drawer-overlay" hidden></div>
+<aside class="drawer" id="device-drawer" hidden>
+  <div class="drawer-head">
+    <div>
+      <span class="tiny muted">Device control</span>
+      <h2 id="drawer-name">Computer</h2>
+      <span class="tiny muted" id="drawer-id">DESKTOP-…</span>
+    </div>
+    <button class="icon-btn" id="drawer-close">✕</button>
+  </div>
+
+  <div class="drawer-body">
+    <div class="drawer-student" id="drawer-student"></div>
+
+    <section class="drawer-block">
+      <h3>Remote lock / study mode</h3>
+      <div class="segment" id="drawer-lock-seg">
+        <button data-cmd="LOCK_NOW">Lock now</button>
+        <button data-cmd="UNLOCK_NOW">Unlock</button>
+      </div>
+      <p class="tiny muted" id="drawer-lock-note">The guard applies the change on its next heartbeat.</p>
+    </section>
+
+    <section class="drawer-block">
+      <h3>One-time unlock ticket</h3>
+      <p class="tiny muted">Give this to a parent or IT staff. It unlocks one computer for 30 minutes. It does not reveal the master PIN.</p>
+      <div class="ticket-box" id="ticket-box" hidden>
+        <span class="tiny muted">Unlock ticket</span>
+        <code id="ticket-value"></code>
+        <span class="tiny muted" id="ticket-expiry"></span>
+      </div>
+      <button class="btn primary block" id="btn-ticket">Generate unlock ticket</button>
+    </section>
+
+    <section class="drawer-block">
+      <h3>Policy</h3>
+      <div class="meta-grid">
+        <div><span class="tiny muted">Policy version</span><strong id="drawer-policy">v1</strong></div>
+        <div><span class="tiny muted">Guard state</span><strong id="drawer-state">Locked</strong></div>
+        <div><span class="tiny muted">Last sync</span><strong id="drawer-sync">—</strong></div>
+      </div>
+      <button class="btn ghost block" id="btn-push-policy">Force policy refresh</button>
+    </section>
+
+    <section class="drawer-block">
+      <h3>Active monitoring</h3>
+      <label class="toggle-row">
+        <span><strong>Watch this screen</strong><small>Starts a visible proctoring session on the device.</small></span>
+        <input type="checkbox" id="drawer-monitor" />
+        <i></i>
+      </label>
+    </section>
+  </div>
+</aside>
+
+<!-- ───────── Fullscreen monitor ───────── -->
+<div class="modal" id="monitor-modal" hidden>
+  <div class="modal-card monitor-modal">
+    <div class="modal-head">
+      <div><span class="tiny muted">Live screen</span><h2 id="mm-name">Computer</h2></div>
+      <div class="head-actions">
+        <span class="pill amber" id="mm-timer">00:00</span>
+        <button class="icon-btn" id="mm-close">✕</button>
+      </div>
+    </div>
+    <canvas id="mm-canvas" width="960" height="540"></canvas>
+    <p class="tiny muted" id="mm-note">Active monitoring is ON. The student sees a monitoring banner on their PC.</p>
+  </div>
+</div>
+
+<!-- ───────── Sign in ───────── -->
+<div class="auth-gate" id="auth-gate" hidden>
+  <form class="auth-card" id="auth-form">
+    <div class="auth-brand">
+      <svg viewBox="0 0 32 32" width="34" height="34" fill="none">
+        <path d="M16 3 27 7v9c0 6.4-4.6 11.6-11 13-6.4-1.4-11-6.6-11-13V7l11-4Z" fill="#8FE3B0"/>
+        <path d="m11 16 3.6 3.6L21.5 12" stroke="#06401B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div><strong>Safe Learners</strong><span>Admin Control</span></div>
+    </div>
+    <h1>Sign in to your school</h1>
+    <p class="muted small">Use the school admin account. The dashboard shows only the computers of your own school.</p>
+    <label class="field"><span>Email</span><input class="input" id="auth-email" type="email" autocomplete="username" required /></label>
+    <label class="field"><span>Password</span><input class="input" id="auth-password" type="password" autocomplete="current-password" required /></label>
+    <button class="btn primary block" id="auth-submit" type="submit">Sign in</button>
+    <p class="tiny auth-msg" id="auth-gate-msg"></p>
+  </form>
+</div>
+
+<!-- ───────── Activation PIN ───────── -->
+<div class="modal" id="pin-modal" hidden>
+  <form class="modal-card pin-modal" id="pin-form">
+    <div class="modal-head">
+      <div><span class="tiny muted">Activation</span><h2>Create your 6-digit PIN</h2></div>
+      <button class="icon-btn" type="button" id="pin-cancel">✕</button>
+    </div>
+    <p class="tiny muted">Give this PIN to the student. They type it in Safe Learners → This PC → Activation. That computer then joins your school and appears here.</p>
+    <label class="field"><span>New PIN (6 digits)</span><input class="input pin-input" id="pin-input" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off" /></label>
+    <label class="field"><span>Type it again</span><input class="input pin-input" id="pin-confirm" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off" /></label>
+    <p class="tiny auth-msg" id="pin-msg"></p>
+    <div class="card-foot">
+      <button class="btn primary" type="submit">Save PIN</button>
+      <button class="btn ghost" type="button" id="pin-cancel-2" onclick="document.getElementById('pin-modal').hidden=true">Later</button>
+    </div>
+  </form>
+</div>
+
+<!-- ───────── Toasts ───────── -->
+<div class="toasts" id="toasts"></div>
+
+<script src="admin.js"></script>
+</body>
+</html>

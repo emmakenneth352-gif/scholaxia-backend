@@ -28,6 +28,8 @@ from app.models.content import Book, BookPurchase
 from app.models.user import User, StudentProfile
 from app.core.datetime_utils import naive_utc_now
 from app.services.flutterwave_service import verify_transaction, verify_transaction_by_reference
+from app.services.membership_service import activate_membership, get_active_subscription
+from app.services.platform_settings import get_values
 from app.services.live_class_access import (
     activate_live_plan,
     get_live_access_info,
@@ -68,6 +70,10 @@ class LivePlanInitRequest(BaseModel):
 
 class ReconcilePlanRequest(BaseModel):
     tx_ref: Optional[str] = None
+
+
+class MembershipVerifyRequest(BaseModel):
+    tx_ref: str
 
 
 @router.get("/flutterwave/skills/enrollments")
@@ -297,6 +303,112 @@ async def material_access_payment(
         "currency": "NGN",
         "public_key": settings.FLUTTERWAVE_PUBLIC_KEY,
         "title": material.title,
+    }
+
+
+@router.post("/flutterwave/membership/init")
+async def init_membership_payment(
+    current_user: dict = Depends(require_student),
+    db: AsyncSession = Depends(get_db),
+):
+    """Start the monthly Scholaxia membership payment on Flutterwave.
+
+    The price is the one the admin sets in the dashboard, so the amount on the
+    Flutterwave page is always the current price. A pending Payment row is
+    stored first; membership only turns on after the payment is verified.
+    """
+    if not settings.FLUTTERWAVE_PUBLIC_KEY or not settings.FLUTTERWAVE_SECRET_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Flutterwave is not configured on this server. Contact Scholaxia support.",
+        )
+
+    existing = await get_active_subscription(db, current_user["sub"])
+    values = await get_values(db)
+    price = float(values.get("membership_monthly_price", 1500.0))
+
+    user = (
+        await db.execute(select(User).where(User.id == parse_uuid(current_user["sub"])))
+    ).scalar_one_or_none()
+    email = user.email if user else ""
+    if not email:
+        raise HTTPException(status_code=400, detail="Your account has no email for payment receipts")
+
+    tx_ref = f"scholaxia-membership-{uuid.uuid4().hex[:16]}"
+    payment = Payment(
+        student_id=parse_uuid(current_user["sub"]),
+        amount=price,
+        currency="NGN",
+        status=PaymentStatus.pending,
+        provider="flutterwave",
+        provider_reference=tx_ref,
+        flutterwave_tx_ref=tx_ref,
+        product_type="membership",
+        product_id="monthly",
+        description="Monthly Scholaxia membership",
+    )
+    db.add(payment)
+    await db.flush()
+
+    return {
+        "payment_id": str(payment.id),
+        "tx_ref": tx_ref,
+        "amount": price,
+        "currency": "NGN",
+        "public_key": settings.FLUTTERWAVE_PUBLIC_KEY,
+        "customer": {"email": email, "name": user.full_name if user else "Student"},
+        "already_active": bool(existing),
+        "current_expiry": existing.expires_at.isoformat() if existing and existing.expires_at else None,
+    }
+
+
+@router.post("/flutterwave/membership/verify")
+async def verify_membership_payment(
+    payload: MembershipVerifyRequest,
+    current_user: dict = Depends(require_student),
+    db: AsyncSession = Depends(get_db),
+):
+    """Confirm the Flutterwave payment and switch the membership on."""
+    sid = parse_uuid(current_user["sub"])
+    payment = (
+        await db.execute(
+            select(Payment).where(
+                Payment.flutterwave_tx_ref == payload.tx_ref,
+                Payment.student_id == sid,
+            )
+        )
+    ).scalar_one_or_none()
+    if payment is None:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    if payment.status != PaymentStatus.success:
+        try:
+            data = await verify_transaction_by_reference(payload.tx_ref)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not verify payment with Flutterwave: {exc}")
+
+        if (data.get("status") or "").lower() != "successful":
+            return {"paid": False, "message": "Payment is not complete yet. Finish it, then press Refresh."}
+
+        paid_amount = float(data.get("amount") or data.get("charged_amount") or 0)
+        if paid_amount + 1 < float(payment.amount or 0):
+            raise HTTPException(status_code=400, detail="The amount paid is less than the plan price")
+
+        payment.status = PaymentStatus.success
+        payment.flutterwave_transaction_id = str(data.get("id") or "")
+
+    sub = await activate_membership(
+        db,
+        current_user["sub"],
+        amount=float(payment.amount or 0),
+        reference=payload.tx_ref,
+        plan_label="Monthly membership",
+    )
+    await db.commit()
+    return {
+        "paid": True,
+        "expires_at": sub.expires_at.isoformat() if sub.expires_at else None,
+        "amount": float(payment.amount or 0),
     }
 
 

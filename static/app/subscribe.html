@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Activate your subscription — Safe Learners</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --forest: #06401b; --emerald: #16803c; --emerald-2: #1d9648;
+      --canvas: #f4f9f6; --card: #fff; --line: #e2efe7; --ink: #0f2c1c;
+      --muted: #5e7c6a; --coral: #c0392b; --mint: #eaf7ef;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--canvas); color: var(--ink);
+      font-family: "Outfit", "Segoe UI", system-ui, sans-serif;
+      display: grid; place-items: center; padding: 28px 16px;
+    }
+    .wrap { width: min(520px, 100%); }
+    .brand { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; }
+    .mark {
+      width: 46px; height: 46px; border-radius: 14px; background: var(--forest);
+      display: grid; place-items: center; color: #8fe3b0; font-size: 22px;
+    }
+    .brand strong { display: block; font-size: 17px; color: var(--forest); }
+    .brand span { font-size: 12px; color: var(--muted); }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      padding: 24px; box-shadow: 0 18px 50px rgba(6, 64, 27, 0.08);
+    }
+    h1 { font-size: 24px; margin: 0 0 6px; color: var(--forest); }
+    p.sub { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; }
+    .price {
+      display: flex; align-items: baseline; gap: 8px; padding: 16px;
+      background: var(--mint); border-radius: 14px; margin-bottom: 16px;
+    }
+    .price strong { font-size: 30px; color: var(--forest); }
+    .price span { font-size: 12.5px; color: var(--muted); }
+    label { display: block; margin-bottom: 12px; }
+    label span { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+    input {
+      width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 11px;
+      font: inherit; outline: 0; background: #fff;
+    }
+    input:focus { border-color: #a9d8bd; box-shadow: 0 0 0 3px rgba(29, 150, 72, 0.12); }
+    .btn {
+      width: 100%; border: 0; border-radius: 12px; padding: 13px 16px;
+      font: inherit; font-weight: 700; font-size: 14px; cursor: pointer;
+      background: linear-gradient(180deg, var(--emerald-2), var(--emerald)); color: #fff;
+      box-shadow: 0 10px 22px rgba(22, 128, 60, 0.22);
+    }
+    .btn:disabled { opacity: .6; cursor: wait; }
+    .btn.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+    .btn + .btn { margin-top: 10px; }
+    .status {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 14px; border-radius: 12px; background: var(--mint);
+      font-size: 13px; margin-bottom: 14px;
+    }
+    .status b { color: var(--emerald); }
+    .status.inactive b { color: var(--coral); }
+    .msg { font-size: 12.5px; margin-top: 12px; line-height: 1.5; }
+    .msg.error { color: var(--coral); }
+    .msg.ok { color: var(--emerald); }
+    .foot { text-align: center; font-size: 11.5px; color: var(--muted); margin-top: 16px; line-height: 1.6; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <div class="mark">✓</div>
+    <div>
+      <strong>Safe Learners</strong>
+      <span>Scholaxia monthly membership</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h1>Activate or renew</h1>
+    <p class="sub">Pay once a month to keep this computer in the paid class list.</p>
+
+    <div class="price">
+      <strong id="price">₦1,500</strong>
+      <span>per month</span>
+    </div>
+
+    <div class="status" id="status">
+      <span>Subscription</span>
+      <b id="status-text">Checking…</b>
+    </div>
+    <p class="sub" id="status-note" hidden></p>
+
+    <!-- Login (only when no saved web session) -->
+    <form id="login-form" hidden onsubmit="return false;">
+      <p class="sub">Sign in with your Scholaxia student account to pay.</p>
+      <label><span>Email</span><input id="email" type="email" autocomplete="email" required /></label>
+      <label><span>Password</span><input id="password" type="password" autocomplete="current-password" required /></label>
+      <button class="btn" id="btn-login" type="submit">Sign in</button>
+    </form>
+
+    <div id="pay-panel" hidden>
+      <button class="btn" id="btn-pay" type="button">Pay with Flutterwave</button>
+      <button class="btn ghost" id="btn-refresh" type="button">Refresh status</button>
+    </div>
+
+    <p class="msg" id="msg"></p>
+  </div>
+
+  <p class="foot">
+    Payment is handled by Flutterwave. Your bank card details never touch Scholaxia.
+    <br />Need help? Contact Scholaxia support from the Safe Learners app.
+  </p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var TOKEN_KEY = 'sia_token';
+  var API = '/api/v1';
+  var CHECKOUT_JS = 'https://checkout.flutterwave.com/v3.js';
+  var price = 1500;
+
+  function $(id) { return document.getElementById(id); }
+  function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function setMsg(text, kind) {
+    $('msg').textContent = text || '';
+    $('msg').className = 'msg' + (kind ? ' ' + kind : '');
+  }
+  function naira(n) { return '₦' + Number(n || 0).toLocaleString('en-NG'); }
+
+  function api(path, options) {
+    var opts = options || {};
+    var headers = { 'Content-Type': 'application/json' };
+    if (token()) headers.Authorization = 'Bearer ' + token();
+    return fetch(API + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        if (!res.ok) throw new Error(body.detail || body.message || ('Request failed (' + res.status + ')'));
+        return body;
+      });
+    });
+  }
+
+  function loadPrice() {
+    // Public pricing endpoint: the admin dashboard owns this number.
+    fetch('/api/config/pricing').then(function (r) { return r.json(); }).then(function (data) {
+      var plans = (data && data.plans) || [];
+      var monthly = plans.filter(function (p) { return p.id === 'monthly'; })[0] || plans[0];
+      if (monthly && monthly.price) {
+        price = Number(monthly.price);
+        $('price').textContent = naira(price);
+      }
+    }).catch(function () {});
+  }
+
+  function showLogin(message) {
+    $('login-form').hidden = false;
+    $('pay-panel').hidden = true;
+    $('status').className = 'status inactive';
+    $('status-text').textContent = 'Sign in to check';
+    if (message) setMsg(message, 'error');
+  }
+
+  function showPay() {
+    $('login-form').hidden = true;
+    $('pay-panel').hidden = false;
+  }
+
+  function renderStatus(view) {
+    var active = !!(view && view.active);
+    $('status').className = 'status' + (active ? '' : ' inactive');
+    $('status-text').textContent = active ? 'Active' : 'Not active';
+    if (view && view.monthly_price) {
+      price = Number(view.monthly_price);
+      $('price').textContent = naira(price);
+    }
+    if (active && view.expires_at) {
+      $('status-note').hidden = false;
+      $('status-note').textContent = 'Next renewal: ' + new Date(view.expires_at).toLocaleDateString('en-NG', {
+        day: '2-digit', month: 'long', year: 'numeric',
+      });
+      $('btn-pay').textContent = 'Renew for another month';
+    } else {
+      $('status-note').hidden = true;
+      $('btn-pay').textContent = 'Pay with Flutterwave';
+    }
+  }
+
+  function loadStatus() {
+    if (!token()) { showLogin(); return; }
+    api('/memberships/me').then(function (view) {
+      renderStatus(view);
+      showPay();
+    }).catch(function (err) {
+      if (String(err.message).toLowerCase().indexOf('authenticated') >= 0) {
+        try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+        showLogin('Your session ended. Please sign in again.');
+      } else {
+        setMsg(err.message, 'error');
+      }
+    });
+  }
+
+  function signIn() {
+    var email = $('email').value.trim();
+    var password = $('password').value;
+    if (!email || !password) { setMsg('Enter your email and password.', 'error'); return; }
+    $('btn-login').disabled = true;
+    setMsg('Signing in…');
+    fetch(API + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, password: password }),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        if (!res.ok) throw new Error(body.detail || 'Email or password is not correct.');
+        return body;
+      });
+    }).then(function (data) {
+      if (!data.access_token) throw new Error('This account cannot pay from here.');
+      try {
+        localStorage.setItem(TOKEN_KEY, data.access_token);
+        localStorage.setItem('sia_role', data.role || 'student');
+        localStorage.setItem('sia_email', email);
+        if (data.user && data.user.full_name) localStorage.setItem('sia_name', data.user.full_name);
+      } catch (e) {}
+      setMsg('');
+      loadStatus();
+    }).catch(function (err) {
+      setMsg(err.message, 'error');
+    }).finally(function () {
+      $('btn-login').disabled = false;
+    });
+  }
+
+  var checkoutLoading = null;
+  function loadCheckout() {
+    if (window.FlutterwaveCheckout) return Promise.resolve();
+    if (checkoutLoading) return checkoutLoading;
+    checkoutLoading = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = CHECKOUT_JS;
+      script.onload = resolve;
+      script.onerror = function () { reject(new Error('Could not open Flutterwave. Check your internet connection.')); };
+      document.head.appendChild(script);
+    });
+    return checkoutLoading;
+  }
+
+  function pay() {
+    var btn = $('btn-pay');
+    btn.disabled = true;
+    setMsg('Opening Flutterwave…');
+    api('/payments/flutterwave/membership/init', { method: 'POST' })
+      .then(function (init) {
+        return loadCheckout().then(function () {
+          window.FlutterwaveCheckout({
+            public_key: init.public_key,
+            tx_ref: init.tx_ref,
+            amount: init.amount,
+            currency: init.currency || 'NGN',
+            payment_options: 'card,banktransfer,ussd',
+            customer: { email: init.customer.email, name: init.customer.name },
+            customizations: {
+              title: 'Scholaxia membership',
+              description: 'Safe Learners monthly subscription',
+            },
+            callback: function (response) {
+              var ref = (response && response.tx_ref) || init.tx_ref;
+              setMsg('Checking your payment…');
+              api('/payments/flutterwave/membership/verify', {
+                method: 'POST',
+                body: { tx_ref: ref },
+              }).then(function (result) {
+                if (result.paid) {
+                  setMsg('Payment received. Your subscription is active.', 'ok');
+                  loadStatus();
+                } else {
+                  setMsg(result.message || 'Payment is not complete yet.', 'error');
+                }
+              }).catch(function (err) {
+                setMsg(err.message, 'error');
+              }).finally(function () { btn.disabled = false; });
+            },
+            onclose: function () {
+              btn.disabled = false;
+              if (!/active/i.test($('msg').textContent)) setMsg('Payment window closed. Nothing was charged.');
+            },
+          });
+        });
+      })
+      .catch(function (err) {
+        btn.disabled = false;
+        setMsg(err.message, 'error');
+      });
+  }
+
+  $('btn-login').addEventListener('click', signIn);
+  $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') signIn(); });
+  $('btn-pay').addEventListener('click', pay);
+  $('btn-refresh').addEventListener('click', function () { setMsg('Checking…'); loadStatus(); });
+
+  loadPrice();
+  loadStatus();
+})();
+</script>
+</body>
+</html>

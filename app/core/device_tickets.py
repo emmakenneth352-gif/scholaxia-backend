@@ -50,14 +50,34 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
 
-def sign_ticket(device_id: str, policy_version: int, nonce: str | None = None) -> dict:
-    """Returns {ticket, expires_at, nonce}. Valid for ten minutes."""
+def sign_command(device_id: str, command_id: str, command: str) -> str:
+    """Signature over ``v1|deviceId|commandId|COMMAND`` for queued admin commands.
+
+    The guard verifies this with the same public trust anchor it uses for
+    unlock tickets, so a forged row in the command table (or a message on the
+    socket) cannot enqueue a privileged action. The unlock grant is still a
+    separate, device-bound, single-use ticket.
+    """
+    body = f"v1|{device_id}|{command_id}|{str(command).strip().upper()}".encode("utf-8")
+    signature = _signing_key().sign(body, ec.ECDSA(hashes.SHA256()))
+    return _b64url(signature)
+
+
+def sign_ticket(
+    device_id: str, policy_version: int, nonce: str | None = None, minutes: int = 10
+) -> dict:
+    """Returns {ticket, expires_at, nonce}. Valid for ``minutes`` (default ten).
+
+    The admin portal can issue a longer ticket (up to four hours) so a parent
+    or IT staff can unlock a laptop for a whole lesson. The guard reads the
+    lifetime from the signed payload, so no shared secret changes.
+    """
     now = datetime.now(timezone.utc)
     payload = {
         "device_id": str(device_id),
         "policy_version": int(policy_version),
         "not_before": now.isoformat(),
-        "not_after": (now + timedelta(minutes=10)).isoformat(),
+        "not_after": (now + timedelta(minutes=max(1, int(minutes)))).isoformat(),
         "nonce": nonce or secrets.token_hex(16),
     }
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
