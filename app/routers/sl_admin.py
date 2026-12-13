@@ -314,6 +314,77 @@ async def pair_device(body: PairIn, db: AsyncSession = Depends(get_db)):
     }
 
 
+# ---------------------------------------------------------- admin signup
+
+
+class AdminSignupIn(BaseModel):
+    school_name: str = Field(min_length=2, max_length=255)
+    full_name: str = Field(min_length=2, max_length=255)
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+
+
+@router.post("/safe-learners/admin-signup", status_code=201)
+async def create_school_admin(body: AdminSignupIn, db: AsyncSession = Depends(get_db)):
+    """Create a school and its admin in one step, then sign the admin in.
+
+    The dashboard uses this so a new school can start without waiting for an
+    email code. The school is approved at once, because the person who fills
+    the form becomes its admin.
+    """
+    from app.core.security import hash_password, issue_auth_tokens
+    from app.models.user import User, UserRole
+
+    email = body.email.strip().lower()
+    if "@" not in email or email.endswith("@"):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+
+    existing = (
+        await db.execute(select(User).where(func.lower(User.email) == email))
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="That email already has an account. Sign in instead.")
+
+    campus = SchoolCampus(
+        name=body.school_name.strip()[:255],
+        code="SCH-" + secrets.token_hex(3).upper(),
+        contact_email=email,
+        approval_status="approved",
+        approved_at=_now(),
+        is_active=True,
+    )
+    db.add(campus)
+    await db.flush()
+
+    user = User(
+        email=email,
+        hashed_password=hash_password(body.password),
+        full_name=body.full_name.strip()[:255],
+        role=UserRole.school_admin,
+        is_verified=True,
+        is_active=True,
+        school_id=campus.id,
+    )
+    db.add(user)
+    await db.commit()
+
+    access_token, refresh_token = await issue_auth_tokens(db, user)
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "role": "school_admin",
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": "school_admin",
+            "school_id": str(campus.id),
+            "school_name": campus.name,
+        },
+    }
+
+
 # ------------------------------------------------------------- activation PIN
 
 

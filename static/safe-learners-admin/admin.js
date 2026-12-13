@@ -950,10 +950,8 @@ async function signIn(email, password) {
   storeSession(body, email);
 }
 
-let signupEmail = '';
-
 function showAuthPanel(which) {
-  const panels = { signin: '#auth-form', signup: '#signup-form', otp: '#otp-form' };
+  const panels = { signin: '#auth-form', signup: '#signup-form' };
   Object.keys(panels).forEach((key) => { $(panels[key]).hidden = key !== which; });
 }
 
@@ -987,15 +985,8 @@ function bindAuth() {
     $('#auth-gate-msg').textContent = '';
     showAuthPanel('signin');
   });
-  $('#otp-back').addEventListener('click', () => {
-    $('#otp-msg').textContent = '';
-    showAuthPanel('signin');
-  });
-  $('#otp-code').addEventListener('input', () => {
-    $('#otp-code').value = $('#otp-code').value.replace(/\D/g, '').slice(0, 6);
-  });
-
-  // Create the school admin account. The school comes with the account.
+  // Create the school admin account. The school comes with the account, and
+  // no email code is needed, so the admin can start at once.
   $('#signup-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const btn = $('#signup-submit');
@@ -1003,14 +994,13 @@ function bindAuth() {
     btn.disabled = true;
     note.textContent = 'Creating your account…';
     try {
-      const response = await fetch('/api/v1/auth/signup/start', {
+      const response = await fetch('/api/safe-learners/admin-signup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: $('#signup-email').value.trim(),
           full_name: $('#signup-name').value.trim(),
           password: $('#signup-password').value,
-          role: 'school_admin',
           school_name: $('#signup-school').value.trim(),
         }),
       });
@@ -1020,40 +1010,8 @@ function bindAuth() {
         const detail = body && body.detail;
         throw new Error(typeof detail === 'string' ? detail : 'Could not create the account. Check the fields and try again.');
       }
-      signupEmail = $('#signup-email').value.trim().toLowerCase();
-      const extra = body && body.debug_otp ? ' (test code: ' + body.debug_otp + ')' : '';
-      $('#otp-note').textContent = 'Enter the 6-digit code we sent to ' + signupEmail + '.' + extra;
-      $('#otp-msg').textContent = '';
+      storeSession(body, $('#signup-email').value.trim().toLowerCase());
       note.textContent = '';
-      showAuthPanel('otp');
-      $('#otp-code').focus();
-    } catch (e) {
-      note.textContent = e.message;
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  $('#otp-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const btn = $('#otp-submit');
-    const note = $('#otp-msg');
-    btn.disabled = true;
-    note.textContent = 'Checking the code…';
-    try {
-      const response = await fetch('/api/v1/auth/signup/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: signupEmail, otp: $('#otp-code').value.trim() }),
-      });
-      let body = null;
-      try { body = await response.json(); } catch (e) { body = null; }
-      if (!response.ok) {
-        const detail = body && body.detail;
-        throw new Error(typeof detail === 'string' ? detail : 'That code did not work. Try again.');
-      }
-      storeSession(body, signupEmail);
-      $('#otp-code').value = '';
       hideGate();
       await loadLive();
       renderAll();
