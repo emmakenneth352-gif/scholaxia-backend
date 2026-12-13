@@ -365,7 +365,7 @@ async function toggleStudentActivation(studentId, currentlyAllowed) {
     await loadStudents();
     toast(currentlyAllowed
       ? 'Activation turned off for this student.'
-      : 'Activation is on. The student now signs in on their computer and it joins your school.', 'ok');
+      : 'Activation is on. Sign in on that student\'s computer, or keep the app open: the computer joins in about 20 seconds.', 'ok');
   } catch (e) { toast(e.message, 'error'); }
 }
 
