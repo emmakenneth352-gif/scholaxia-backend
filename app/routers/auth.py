@@ -1,4 +1,6 @@
 import logging
+import secrets
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,7 +72,8 @@ class SignupStartRequest(BaseModel):
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
-    role: str = "student"  # student | kind | teacher | vendor
+    role: str = "student"  # student | kind | teacher | vendor | school_admin
+    school_name: Optional[str] = None  # required when role = school_admin
     age_group: str = "6-8"
     grade_level: Optional[str] = None
     parent_email: Optional[str] = None
@@ -498,11 +501,13 @@ async def signup_start(payload: SignupStartRequest, db: AsyncSession = Depends(g
     """
     email = payload.email.lower().strip()
     role = (payload.role or "student").strip().lower()
-    if role not in ("student", "kind", "teacher", "vendor"):
+    if role not in ("student", "kind", "teacher", "vendor", "school_admin"):
         raise HTTPException(
             status_code=400,
-            detail="role must be student, kind, teacher, or vendor",
+            detail="role must be student, kind, teacher, vendor, or school_admin",
         )
+    if role == "school_admin" and len((payload.school_name or "").strip()) < 2:
+        raise HTTPException(status_code=400, detail="Enter the name of your school")
     if len(payload.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     if role == "kind" and payload.age_group not in ("3-5", "6-8", "9-12"):
@@ -529,6 +534,7 @@ async def signup_start(payload: SignupStartRequest, db: AsyncSession = Depends(g
         "full_name": payload.full_name.strip(),
         "password_hash": hash_password(payload.password),
         "role": role,
+        "school_name": (payload.school_name or "").strip() or None,
         "age_group": payload.age_group,
         "grade_level": payload.grade_level,
         "parent_email": payload.parent_email,
@@ -605,7 +611,28 @@ async def signup_verify(payload: SignupVerifyRequest, db: AsyncSession = Depends
         "kind": UserRole.kind,
         "teacher": UserRole.teacher,
         "vendor": UserRole.vendor,
+        "school_admin": UserRole.school_admin,
     }
+
+    # A new school admin brings their school with them: create the campus and
+    # attach the account to it, so the admin dashboard and the activation PIN
+    # have a school to work with straight away.
+    school_id = None
+    if role == "school_admin":
+        from app.models.school_campus import SchoolCampus
+
+        campus = SchoolCampus(
+            name=(pending.get("school_name") or pending["full_name"])[:255],
+            code="SCH-" + secrets.token_hex(3).upper(),
+            contact_email=email,
+            approval_status="approved",
+            approved_at=datetime.utcnow(),
+            is_active=True,
+        )
+        db.add(campus)
+        await db.flush()
+        school_id = campus.id
+
     user = User(
         email=email,
         hashed_password=pending["password_hash"],
@@ -615,6 +642,7 @@ async def signup_verify(payload: SignupVerifyRequest, db: AsyncSession = Depends
         phone=pending.get("phone"),
         country=pending.get("country"),
         language=pending.get("language"),
+        school_id=school_id,
     )
     db.add(user)
     await db.flush()
@@ -639,6 +667,8 @@ async def signup_verify(payload: SignupVerifyRequest, db: AsyncSession = Depends
                 is_approved=False,
             )
         )
+    elif role == "school_admin":
+        pass  # the school admin owns the campus, not a student/teacher profile
     elif role == "vendor":
         vendor_phone = (pending.get("phone") or "").strip() or None
         db.add(

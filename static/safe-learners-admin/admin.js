@@ -924,6 +924,18 @@ function hideGate() {
   if (gate) gate.hidden = true;
 }
 
+function storeSession(body, fallbackEmail) {
+  const role = String((body.user && body.user.role) || body.role || '').toLowerCase();
+  if (['admin', 'school_admin', 'teacher', 'super_admin'].indexOf(role) < 0) {
+    throw new Error('This account is not an admin account.');
+  }
+  try {
+    localStorage.setItem(TOKEN_KEY, body.access_token || '');
+    localStorage.setItem('sia_admin_name', (body.user && body.user.full_name) || fallbackEmail);
+    localStorage.setItem('sia_admin_email', (body.user && body.user.email) || fallbackEmail);
+  } catch (e) { /* private mode */ }
+}
+
 async function signIn(email, password) {
   const response = await fetch('/api/v1/auth/login', {
     method: 'POST',
@@ -935,15 +947,14 @@ async function signIn(email, password) {
   if (!response.ok) {
     throw new Error((body && body.detail) || 'The email or password is not correct.');
   }
-  const role = String((body.user && body.user.role) || body.role || '').toLowerCase();
-  if (['admin', 'school_admin', 'teacher', 'super_admin'].indexOf(role) < 0) {
-    throw new Error('This account is not an admin account.');
-  }
-  try {
-    localStorage.setItem(TOKEN_KEY, body.access_token || '');
-    localStorage.setItem('sia_admin_name', (body.user && body.user.full_name) || email);
-    localStorage.setItem('sia_admin_email', (body.user && body.user.email) || email);
-  } catch (e) { /* private mode */ }
+  storeSession(body, email);
+}
+
+let signupEmail = '';
+
+function showAuthPanel(which) {
+  const panels = { signin: '#auth-form', signup: '#signup-form', otp: '#otp-form' };
+  Object.keys(panels).forEach((key) => { $(panels[key]).hidden = key !== which; });
 }
 
 function bindAuth() {
@@ -963,6 +974,92 @@ function bindAuth() {
       toast('Signed in. Loading live school data.', 'ok');
     } catch (e) {
       if (note) note.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#show-signup').addEventListener('click', () => {
+    $('#signup-msg').textContent = '';
+    showAuthPanel('signup');
+  });
+  $('#show-signin').addEventListener('click', () => {
+    $('#auth-gate-msg').textContent = '';
+    showAuthPanel('signin');
+  });
+  $('#otp-back').addEventListener('click', () => {
+    $('#otp-msg').textContent = '';
+    showAuthPanel('signin');
+  });
+  $('#otp-code').addEventListener('input', () => {
+    $('#otp-code').value = $('#otp-code').value.replace(/\D/g, '').slice(0, 6);
+  });
+
+  // Create the school admin account. The school comes with the account.
+  $('#signup-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const btn = $('#signup-submit');
+    const note = $('#signup-msg');
+    btn.disabled = true;
+    note.textContent = 'Creating your account…';
+    try {
+      const response = await fetch('/api/v1/auth/signup/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: $('#signup-email').value.trim(),
+          full_name: $('#signup-name').value.trim(),
+          password: $('#signup-password').value,
+          role: 'school_admin',
+          school_name: $('#signup-school').value.trim(),
+        }),
+      });
+      let body = null;
+      try { body = await response.json(); } catch (e) { body = null; }
+      if (!response.ok) {
+        const detail = body && body.detail;
+        throw new Error(typeof detail === 'string' ? detail : 'Could not create the account. Check the fields and try again.');
+      }
+      signupEmail = $('#signup-email').value.trim().toLowerCase();
+      const extra = body && body.debug_otp ? ' (test code: ' + body.debug_otp + ')' : '';
+      $('#otp-note').textContent = 'Enter the 6-digit code we sent to ' + signupEmail + '.' + extra;
+      $('#otp-msg').textContent = '';
+      note.textContent = '';
+      showAuthPanel('otp');
+      $('#otp-code').focus();
+    } catch (e) {
+      note.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#otp-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const btn = $('#otp-submit');
+    const note = $('#otp-msg');
+    btn.disabled = true;
+    note.textContent = 'Checking the code…';
+    try {
+      const response = await fetch('/api/v1/auth/signup/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: signupEmail, otp: $('#otp-code').value.trim() }),
+      });
+      let body = null;
+      try { body = await response.json(); } catch (e) { body = null; }
+      if (!response.ok) {
+        const detail = body && body.detail;
+        throw new Error(typeof detail === 'string' ? detail : 'That code did not work. Try again.');
+      }
+      storeSession(body, signupEmail);
+      $('#otp-code').value = '';
+      hideGate();
+      await loadLive();
+      renderAll();
+      toast('School account ready. Now create your 6-digit activation PIN.', 'ok');
+    } catch (e) {
+      note.textContent = e.message;
     } finally {
       btn.disabled = false;
     }

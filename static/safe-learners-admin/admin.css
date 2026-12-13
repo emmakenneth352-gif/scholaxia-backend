@@ -548,3 +548,10 @@ h3 { font-size: 13.5px; color: var(--forest); }
 .pin-copy p { margin: 4px 0 0; }
 .pin-modal { max-width: 420px; }
 .pin-input { letter-spacing: .35em; font-size: 20px; font-weight: 700; text-align: center; }
+
+.auth-switch { margin: 14px 0 0; font-size: 12px; color: #5e7c6a; text-align: center; }
+.auth-switch .link {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  color: #1d9648; font: inherit; font-weight: 600; text-decoration: underline;
+}
+#signup-form[hidden], #otp-form[hidden], #auth-form[hidden] { display: none; }

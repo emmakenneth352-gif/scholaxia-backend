@@ -542,7 +542,7 @@
 
 <!-- ───────── Sign in ───────── -->
 <div class="auth-gate" id="auth-gate" hidden>
-  <form class="auth-card" id="auth-form">
+  <div class="auth-card">
     <div class="auth-brand">
       <svg viewBox="0 0 32 32" width="34" height="34" fill="none">
         <path d="M16 3 27 7v9c0 6.4-4.6 11.6-11 13-6.4-1.4-11-6.6-11-13V7l11-4Z" fill="#8FE3B0"/>
@@ -550,13 +550,38 @@
       </svg>
       <div><strong>Safe Learners</strong><span>Admin Control</span></div>
     </div>
-    <h1>Sign in to your school</h1>
-    <p class="muted small">Use the school admin account. The dashboard shows only the computers of your own school.</p>
-    <label class="field"><span>Email</span><input class="input" id="auth-email" type="email" autocomplete="username" required /></label>
-    <label class="field"><span>Password</span><input class="input" id="auth-password" type="password" autocomplete="current-password" required /></label>
-    <button class="btn primary block" id="auth-submit" type="submit">Sign in</button>
-    <p class="tiny auth-msg" id="auth-gate-msg"></p>
-  </form>
+
+    <form id="auth-form">
+      <h1>Sign in to your school</h1>
+      <p class="muted small">Use the school admin account. The dashboard shows only the computers of your own school.</p>
+      <label class="field"><span>Email</span><input class="input" id="auth-email" type="email" autocomplete="username" required /></label>
+      <label class="field"><span>Password</span><input class="input" id="auth-password" type="password" autocomplete="current-password" required /></label>
+      <button class="btn primary block" id="auth-submit" type="submit">Sign in</button>
+      <p class="tiny auth-msg" id="auth-gate-msg"></p>
+      <p class="auth-switch">New here? <button class="link" type="button" id="show-signup">Create an admin account</button></p>
+    </form>
+
+    <form id="signup-form" hidden>
+      <h1>Create your school account</h1>
+      <p class="muted small">You become the admin of this school. You set the 6-digit PIN that activates your computers.</p>
+      <label class="field"><span>School name</span><input class="input" id="signup-school" type="text" maxlength="255" autocomplete="organization" required /></label>
+      <label class="field"><span>Your full name</span><input class="input" id="signup-name" type="text" maxlength="255" autocomplete="name" required /></label>
+      <label class="field"><span>Email</span><input class="input" id="signup-email" type="email" autocomplete="email" required /></label>
+      <label class="field"><span>Password (at least 8 characters)</span><input class="input" id="signup-password" type="password" minlength="8" autocomplete="new-password" required /></label>
+      <button class="btn primary block" id="signup-submit" type="submit">Create account</button>
+      <p class="tiny auth-msg" id="signup-msg"></p>
+      <p class="auth-switch">Have an account? <button class="link" type="button" id="show-signin">Sign in</button></p>
+    </form>
+
+    <form id="otp-form" hidden>
+      <h1>Check your email</h1>
+      <p class="muted small" id="otp-note">Enter the 6-digit code we sent to your email.</p>
+      <label class="field"><span>Code from email</span><input class="input pin-input" id="otp-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required /></label>
+      <button class="btn primary block" id="otp-submit" type="submit">Finish account</button>
+      <p class="tiny auth-msg" id="otp-msg"></p>
+      <p class="auth-switch"><button class="link" type="button" id="otp-back">Start again</button></p>
+    </form>
+  </div>
 </div>
 
 <!-- ───────── Activation PIN ───────── -->
