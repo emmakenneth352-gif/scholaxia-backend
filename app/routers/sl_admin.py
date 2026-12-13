@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.deps import require_school_staff
+from app.core.deps import get_current_user, require_school_staff
 from app.core.device_auth import (
     get_device,
     hash_device_token,
@@ -473,6 +473,11 @@ async def set_activation_pin(
 
 STUDENT_CODES_KEY = "safe_learners_student_codes"
 STUDENT_CODE_TTL = timedelta(hours=24)
+ALLOW_KEY = "safe_learners_student_allow"
+
+
+class AllowIn(BaseModel):
+    allowed: bool = True
 
 
 class StudentIn(BaseModel):
@@ -641,6 +646,9 @@ async def list_students(
     login_ids = {row[0] for row in login_rows}
     login_emails = {row[0]: row[1] for row in login_rows}
 
+    allow_stored = await _setting(db, ALLOW_KEY)
+    allowed_ids = set(allow_stored.keys()) if isinstance(allow_stored, dict) else set()
+
     codes = await _setting(db, STUDENT_CODES_KEY)
     codes = codes if isinstance(codes, dict) else {}
     now = _now()
@@ -674,6 +682,7 @@ async def list_students(
                 "login_id": student.student_code,
                 "has_login": student.student_code in login_ids,
                 "login_email": _public_student_email(login_emails.get(student.student_code)),
+                "activation_allowed": str(student.id) in allowed_ids,
             }
         )
 
@@ -788,6 +797,41 @@ async def set_student_password(
         "login_id": student.student_code,
         "message": "Student can sign in with " + student.student_code + " and this password.",
     }
+
+
+@router.post("/safe-learners/students/{student_id}/allow")
+async def allow_student_activation(
+    student_id: str,
+    body: AllowIn,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Turn activation on for one student.
+
+    When it is on, the student signs in on their computer and the app activates
+    that computer by itself. No code is typed anywhere.
+    """
+    school = _scope(current_user)
+    if school is None:
+        raise HTTPException(status_code=400, detail="Sign in with a school admin account.")
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(student_id), SafeLearnerStudent.school_id == school
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    stored = await _setting(db, ALLOW_KEY)
+    allowed = dict(stored) if isinstance(stored, dict) else {}
+    if body.allowed:
+        allowed[str(student.id)] = True
+    else:
+        allowed.pop(str(student.id), None)
+    await _save_setting(db, ALLOW_KEY, allowed)
+    return {"ok": True, "student_id": str(student.id), "allowed": body.allowed}
 
 
 @router.post("/safe-learners/students/{student_id}/activation-code")
@@ -1095,6 +1139,147 @@ async def activate_with_pin(
         "policy_version": device.policy_version,
         "api_base_url": _api_base(request),
         "warning": "The app stores this token. Do not share it.",
+    }
+
+
+class SelfActivateIn(BaseModel):
+    hardware_uuid: str = Field(min_length=4, max_length=120)
+    display_name: str | None = Field(default=None, max_length=120)
+    os_version: str = Field(default="", max_length=160)
+    edition: str = Field(default="", max_length=60)
+
+
+@router.post("/devices/self-activate", status_code=201)
+async def self_activate(
+    body: SelfActivateIn,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """A signed-in student activates this computer with no code.
+
+    The admin turns activation on for the student in the dashboard. From then
+    on the student's login on a computer activates it and links the student to
+    it, so the admin sees the computer at once.
+    """
+    role = str(current_user.get("role") or "").lower()
+    school = str(current_user.get("school_id") or "").strip()
+    if role != "student" or not school:
+        raise HTTPException(
+            status_code=403, detail="Only a student account on a school can activate a computer."
+        )
+
+    profile = (
+        await db.execute(
+            select(StudentProfile).where(StudentProfile.user_id == str(current_user.get("sub") or ""))
+        )
+    ).scalar_one_or_none()
+    student_code = str(getattr(profile, "school_student_id", "") or "").strip()
+    if not student_code:
+        raise HTTPException(
+            status_code=404,
+            detail="Your school does not have you on its Safe Learners register yet. Ask your admin to add you.",
+        )
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.school_id == school,
+                SafeLearnerStudent.student_code == student_code,
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Your school does not have you on its Safe Learners register yet. Ask your admin to add you.",
+        )
+
+    allow_stored = await _setting(db, ALLOW_KEY)
+    allowed = isinstance(allow_stored, dict) and str(student.id) in allow_stored
+    if not allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="Your school has not activated this computer yet. Ask your admin to press Activate for you.",
+        )
+
+    existing = (
+        await db.execute(
+            select(EnrolledDevice).where(
+                EnrolledDevice.hardware_uuid == body.hardware_uuid,
+                EnrolledDevice.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        link = (
+            await db.execute(
+                select(SafeLearnerAssignment).where(
+                    SafeLearnerAssignment.device_id == existing.id,
+                    SafeLearnerAssignment.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if link is None:
+            db.add(
+                SafeLearnerAssignment(
+                    school_id=school,
+                    student_id=student.id,
+                    device_id=existing.id,
+                    context="classroom",
+                    assigned_by="student login",
+                    is_active=True,
+                )
+            )
+            await db.commit()
+        return {
+            "ok": True,
+            "already": True,
+            "device_id": str(existing.id),
+            "device_code": existing.device_code,
+            "school_name": await _school_name(db, school),
+            "student_name": student.full_name,
+            "message": "This computer is already activated.",
+        }
+
+    token = new_device_token()
+    device = EnrolledDevice(
+        school_id=school,
+        display_name=(body.display_name or body.hardware_uuid)[:120],
+        device_code=await _next_device_code(db, school),
+        hardware_uuid=body.hardware_uuid,
+        os_version=body.os_version[:160],
+        edition=body.edition[:60],
+        device_token_hash=hash_device_token(token),
+        recovery_secret=new_recovery_secret(),
+        state="LOCKED",
+        policy_version=1,
+        policy=_default_policy(),
+        last_seen_at=_now(),
+    )
+    db.add(device)
+    await db.flush()
+    db.add(
+        SafeLearnerAssignment(
+            school_id=school,
+            student_id=student.id,
+            device_id=device.id,
+            context="classroom",
+            assigned_by="student login",
+            is_active=True,
+        )
+    )
+    await db.commit()
+    return {
+        "ok": True,
+        "already": False,
+        "device_id": str(device.id),
+        "device_code": device.device_code,
+        "device_token": token,
+        "school_name": await _school_name(db, school),
+        "student_name": student.full_name,
+        "state": device.state,
+        "policy_version": device.policy_version,
+        "api_base_url": _api_base(request),
     }
 
 

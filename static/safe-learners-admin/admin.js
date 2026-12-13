@@ -312,7 +312,7 @@ function renderStudents() {
         : '<span class="tiny muted">Not on a computer</span>'}</td>
       <td>${s.device_id ? '<span class="status ' + statusClass(s.guard_status) + '">' + safe(s.guard_status || '') + '</span>' : '<span class="status inactive">—</span>'}</td>
       <td class="right"><div class="row-actions">
-        <button class="btn ghost small" data-act="code" data-id="${safe(s.id)}">${s.activation_code ? 'Show code' : 'Activation code'}</button>
+        <button class="btn ${s.activation_allowed ? 'ghost' : 'primary'} small" data-act="allow" data-id="${safe(s.id)}" data-allowed="${s.activation_allowed ? '1' : '0'}">${s.activation_allowed ? 'Activation on' : 'Activate'}</button>
         <button class="btn ghost small" data-act="password" data-id="${safe(s.id)}">${s.has_login ? 'New password' : 'Set password'}</button>
         <button class="btn ghost small" data-act="remove-student" data-id="${safe(s.id)}">Remove</button>
       </div></td>
@@ -353,6 +353,19 @@ async function loadStudents() {
     state.students = r.students || [];
     state.studentDevices = r.devices || [];
     renderStudents();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function toggleStudentActivation(studentId, currentlyAllowed) {
+  try {
+    await api('/safe-learners/students/' + studentId + '/allow', {
+      method: 'POST',
+      body: JSON.stringify({ allowed: !currentlyAllowed }),
+    });
+    await loadStudents();
+    toast(currentlyAllowed
+      ? 'Activation turned off for this student.'
+      : 'Activation is on. The student now signs in on their computer and it joins your school.', 'ok');
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -960,6 +973,7 @@ function bind() {
   $('#student-table').addEventListener('click', (event) => {
     const btn = event.target.closest('button[data-act]');
     if (!btn) return;
+    if (btn.dataset.act === 'allow') toggleStudentActivation(btn.dataset.id, btn.dataset.allowed === '1');
     if (btn.dataset.act === 'code') showStudentCode(btn.dataset.id);
     if (btn.dataset.act === 'password') openPasswordModal(btn.dataset.id);
     if (btn.dataset.act === 'remove-student') removeStudent(btn.dataset.id);
