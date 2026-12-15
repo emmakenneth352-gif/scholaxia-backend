@@ -23,6 +23,8 @@ import json
 import secrets
 from datetime import datetime, timedelta
 from typing import Dict, Set
+from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
@@ -31,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_school_staff
+from app.core.security import _role_str, decode_token
 from app.core.device_auth import (
     get_device,
     hash_device_token,
@@ -187,6 +190,72 @@ async def _save_setting(db: AsyncSession, key: str, value) -> None:
     else:
         row.value = text
     await db.commit()
+
+
+def _rules_key_for_school(school_id: str | None) -> str:
+    school = str(school_id or "").strip()
+    return f"{RULES_KEY}:{school}" if school else RULES_KEY
+
+
+def _clean_domains(values) -> list[str]:
+    """Normalises the admin whitelist: bare host names, no scheme or path."""
+    out: list[str] = []
+    seen = set()
+    for raw in values if isinstance(values, (list, tuple)) else []:
+        value = str(raw or "").strip().lower()
+        value = value.replace("https://", "").replace("http://", "").split("/")[0]
+        value = value.split(":")[0].strip(". ")
+        if not value or len(value) > 160:
+            continue
+        if not all(ch.isalnum() or ch in ".-*" for ch in value):
+            continue
+        if value not in seen:
+            seen.add(value)
+            out.append(value)
+    return out[:200]
+
+
+def _clean_home_url(value) -> str:
+    url = str(value or "").strip()
+    if not url:
+        return ""
+    if not url.lower().startswith(("http://", "https://")):
+        url = "https://" + url
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    return url[:400]
+
+
+def _rules_study_payload(rules) -> dict:
+    """The study browser settings the Agent uses, built from the admin's rules."""
+    base = rules if isinstance(rules, dict) and rules else DEFAULT_RULES
+    browser = base.get("browser") if isinstance(base.get("browser"), dict) else {}
+    return {
+        "allowed_domains": _clean_domains(
+            browser.get("whitelist") or browser.get("allowed_domains") or []
+        ),
+        "home_url": _clean_home_url(
+            browser.get("home_url") or browser.get("homeUrl") or browser.get("start_url") or ""
+        ),
+        "block_external_links": bool(browser.get("block_external_links", True)),
+        "block_downloads": bool(browser.get("block_downloads", True)),
+        "disable_devtools": bool(browser.get("disable_devtools", True)),
+        "youtube_embed_only": bool(browser.get("youtube_embed_only", True)),
+    }
+
+
+async def _study_for_school(db: AsyncSession, school_id: str | None) -> dict:
+    rules = await _setting(db, _rules_key_for_school(school_id))
+    if not isinstance(rules, dict):
+        # Rules saved before they were kept per school.
+        fallback = await _setting(db, RULES_KEY)
+        if isinstance(fallback, dict):
+            rules = fallback
+    return _rules_study_payload(rules)
 
 
 def _device_status(device: EnrolledDevice) -> str:
@@ -1685,6 +1754,7 @@ async def activation_status_for_student(
     if role != "student":
         raise HTTPException(status_code=403, detail="Sign in with a student account.")
 
+    viewer_school = str(current_user.get("school_id") or "") or None
     empty = {
         "status": "PENDING_ACTIVATION",
         "device_id": None,
@@ -1693,6 +1763,7 @@ async def activation_status_for_student(
         "student_name": None,
         "active_monitoring": False,
         "monitored": False,
+        "study": await _study_for_school(db, viewer_school),
     }
     if not hardware_uuid:
         return empty
@@ -1750,6 +1821,7 @@ async def activation_status_for_student(
         "student_name": student.full_name,
         "active_monitoring": monitored,
         "monitored": monitored,
+        "study": await _study_for_school(db, str(device.school_id or "")),
     }
 
 
@@ -1885,16 +1957,77 @@ async def issue_unlock_ticket(
 
 
 @router.websocket("/ws/monitoring")
-async def monitoring_socket(websocket: WebSocket, device_id: str = Query(default=""), token: str = Query(default="")):
+async def monitoring_socket(
+    websocket: WebSocket,
+    device_id: str = Query(default=""),
+    token: str = Query(default=""),
+    device_token: str = Query(default=""),
+    db: AsyncSession = Depends(get_db),
+):
     """Live screen relay plus tamper alerts.
 
-    The desktop guard connects as the publisher and sends ``{"type":"frame"}``
-    messages. Admin browsers connect with ``?device_id=`` and receive them.
-    Frames stay in memory only; nothing is written to disk here.
+    The desktop app connects as the publisher with its device token and sends
+    ``{"type":"frame","image":"data:image/jpeg;base64,..."}`` messages.
+    Admin browsers connect with ``?device_id=...&token=<admin login>`` and
+    receive them. Frames stay in memory only; nothing is written to disk.
     """
+    key = str(device_id or "").strip()
+    is_viewer = bool(token)
+
+    if is_viewer:
+        payload = decode_token(token) or {}
+        user = None
+        user_id = str(payload.get("sub") or "")
+        if user_id and payload.get("type") == "access":
+            try:
+                user = (
+                    await db.execute(select(User).where(User.id == UUID(user_id)))
+                ).scalar_one_or_none()
+            except Exception:
+                user = None
+        if (
+            user is None
+            or not user.is_active
+            or int(user.token_version or 0) != int(payload.get("sv", -1))
+        ):
+            await websocket.close(code=4401)
+            return
+        role = _role_str(getattr(user, "role", "") or "").lower()
+        if role not in {"admin", "school_admin", "teacher"}:
+            await websocket.close(code=4403)
+            return
+        if not key:
+            await websocket.close(code=4400)
+            return
+        try:
+            device = await db.get(EnrolledDevice, UUID(key))
+        except Exception:
+            device = None
+        if device is None:
+            await websocket.close(code=4404)
+            return
+        if role != "admin" and str(device.school_id) != str(user.school_id or ""):
+            await websocket.close(code=4403)
+            return
+    else:
+        # Device publisher: only a computer with its own valid device token.
+        if not key or not device_token:
+            await websocket.close(code=4401)
+            return
+        try:
+            device = await db.get(EnrolledDevice, UUID(key))
+        except Exception:
+            device = None
+        if (
+            device is None
+            or not device.is_active
+            or not device.device_token_hash
+            or hash_device_token(device_token) != device.device_token_hash
+        ):
+            await websocket.close(code=4401)
+            return
+
     await websocket.accept()
-    key = str(device_id or "fleet")
-    is_viewer = not device_id or bool(token)
     bucket = _monitor_viewers if is_viewer else _monitor_publishers
     bucket.setdefault(key, set()).add(websocket)
     try:
@@ -1902,21 +2035,16 @@ async def monitoring_socket(websocket: WebSocket, device_id: str = Query(default
             message = await websocket.receive_text()
             if is_viewer:
                 continue
-            for viewer in list(_monitor_viewers.get(key, set())):
+            viewers = _monitor_viewers.get(key, set())
+            if not viewers:
+                continue
+            if len(message) > 2_000_000:
+                continue
+            for viewer in list(viewers):
                 try:
                     await viewer.send_text(message)
                 except Exception:
                     _monitor_viewers[key].discard(viewer)
-            try:
-                payload = json.loads(message)
-            except ValueError:
-                continue
-            if payload.get("type") in {"tamper", "alert"}:
-                for fleet_viewer in list(_monitor_viewers.get("fleet", set())):
-                    try:
-                        await fleet_viewer.send_text(message)
-                    except Exception:
-                        _monitor_viewers["fleet"].discard(fleet_viewer)
     except WebSocketDisconnect:
         pass
     finally:
@@ -1942,7 +2070,9 @@ async def get_rules(
     current_user: dict = Depends(require_school_staff),
     db: AsyncSession = Depends(get_db),
 ):
-    stored = await _setting(db, RULES_KEY)
+    stored = await _setting(db, _rules_key_for_school(_scope(current_user)))
+    if not (isinstance(stored, dict) and stored):
+        stored = await _setting(db, _rules_key_for_school(_scope(current_user)) if _scope(current_user) is None else RULES_KEY)
     return stored if isinstance(stored, dict) and stored else DEFAULT_RULES
 
 
@@ -1955,25 +2085,44 @@ async def save_rules(
     """Store the school rules and push them to every guard in the school."""
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Send a rules object")
-    await _save_setting(db, RULES_KEY, body)
-
+    clean_body = dict(body)
+    browser_in = dict(body.get("browser") or {})
+    browser_in["whitelist"] = _clean_domains(browser_in.get("whitelist") or [])
+    browser_in["home_url"] = _clean_home_url(
+        browser_in.get("home_url") or browser_in.get("homeUrl") or ""
+    )
+    clean_body["browser"] = browser_in
     school = _scope(current_user)
+    await _save_setting(db, _rules_key_for_school(school), clean_body)
+
     stmt = select(EnrolledDevice).where(EnrolledDevice.is_active.is_(True))
     if school is not None:
         stmt = stmt.where(EnrolledDevice.school_id == school)
     devices = (await db.execute(stmt.limit(2000))).scalars().all()
 
-    browser = body.get("browser") or {}
+    study = _rules_study_payload(clean_body)
     for device in devices:
         policy = dict(device.policy or {})
-        policy["browser"] = browser
+        old_browser = policy.get("browser") if isinstance(policy.get("browser"), dict) else {}
+        merged_browser = dict(old_browser)
+        merged_browser.update({
+            "mode": "STRICT_ALLOWLIST",
+            "safeSearch": True,
+            "allowedDomains": list(study["allowed_domains"]),
+            "homeUrl": study["home_url"],
+        })
+        if "blockedKeywords" not in merged_browser:
+            merged_browser["blockedKeywords"] = list(
+                _default_policy()["browser"]["blockedKeywords"]
+            )
+        policy["browser"] = merged_browser
         policy["allowed_process_paths"] = body.get("allowed_apps") or []
         policy["schedule"] = body.get("schedule") or {}
         device.policy = policy
-        _bump_policy(device, browser=browser)
+        _bump_policy(device, browser=merged_browser, allowed_process_paths=body.get("allowed_apps") or [])
         await _queue_command(db, device, "SYNC_POLICY", str(current_user.get("sub") or ""))
     await db.commit()
-    return {"ok": True, "devices": len(devices), "policy_version_pushed": True}
+    return {"ok": True, "devices": len(devices), "policy_version_pushed": True, "study": study}
 
 
 @router.get("/safe-learners/guard-settings")

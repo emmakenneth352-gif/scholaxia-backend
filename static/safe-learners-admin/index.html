@@ -254,7 +254,7 @@
         <div class="page-head">
           <div>
             <h1>Browser &amp; App Rules</h1>
-            <p class="sub">What the study browser may open, and which programs may run beside it.</p>
+            <p class="sub">What the study browser opens when a student activates, and which programs may run beside it.</p>
           </div>
           <div class="head-actions">
             <button class="btn ghost" id="btn-rules-reset">Reset</button>
@@ -272,6 +272,11 @@
               <input class="input" id="domain-input" placeholder="e.g. khanacademy.org" />
               <button class="btn primary" type="submit">Add domain</button>
             </form>
+
+            <label class="field" style="margin-top:14px"><span>Start page when the student activates (optional)</span>
+              <input class="input" id="home-url" placeholder="https://classroom.google.com" autocomplete="off" />
+            </label>
+            <p class="tiny muted" style="margin-top:6px">Leave it empty: the student sees a start page that lists only your allowed websites.</p>
 
             <h3 class="mt">Strict rules</h3>
             <div class="toggles" id="strict-toggles">

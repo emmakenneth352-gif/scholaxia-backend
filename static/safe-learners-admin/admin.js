@@ -490,6 +490,9 @@ function renderRules() {
       <button data-remove-app="${safe(p)}">Remove</button>
     </div>`).join('') || '<p class="tiny muted">No extra programs allowed.</p>';
 
+  const homeInput = $('#home-url');
+  if (homeInput) homeInput.value = browser.home_url || '';
+
   renderTimetable();
   const hw = (state.rules.schedule || {}).evening_homework || ['19:00', '21:00'];
   $('#hw-start').value = hw[0];
@@ -536,12 +539,18 @@ function updateScheduleSummary() {
 function renderMonitors() {
   const grid = $('#monitor-grid');
   const online = state.devices;
+  if (!online.length) {
+    grid.innerHTML = '<p class="empty">No computers yet. Activate a student computer to watch its screen.</p>';
+    return;
+  }
   grid.innerHTML = online.map((d) => {
     const watched = !!state.monitor[d.id] || !!d.active_monitoring;
+    const hasFrame = !!state.monitorLast[d.id];
+    const liveLabel = hasFrame ? '● LIVE' : '○ CONNECTING';
     return `<article class="monitor-card">
       <div class="monitor-preview" data-watch="${safe(d.id)}">
         <canvas width="320" height="180" data-canvas="${safe(d.id)}"></canvas>
-        ${watched ? '<span class="live-tag">● LIVE</span><span class="timer" data-timer="' + safe(d.id) + '">00:00</span>' : '<div class="offline-tag">Monitoring is OFF<br><small>Click to start watching</small></div>'}
+        ${watched ? '<span class="live-tag" data-live="' + safe(d.id) + '">' + liveLabel + '</span><span class="timer" data-timer="' + safe(d.id) + '">00:00</span>' : '<div class="offline-tag">Monitoring is OFF<br><small>Click to start watching</small></div>'}
       </div>
       <div class="monitor-body">
         <strong>${safe(d.student_name || 'Unassigned')}</strong>
@@ -549,36 +558,44 @@ function renderMonitors() {
       </div>
     </article>`;
   }).join('');
-  $$('#monitor-grid [data-canvas]').forEach(drawFrame);
+  online.forEach((d) => {
+    const watched = !!state.monitor[d.id] || !!d.active_monitoring;
+    if (!watched) return;
+    const canvas = $('#monitor-grid [data-canvas="' + d.id + '"]');
+    if (!canvas) return;
+    if (state.monitorLast[d.id]) drawImageUrl(canvas, state.monitorLast[d.id]);
+    else drawWaiting(canvas, 'Waiting for the computer...');
+  });
 }
 
-function drawFrame(canvas) {
+function drawWaiting(canvas, text) {
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
   ctx.fillStyle = '#0d2b1a';
   ctx.fillRect(0, 0, w, h);
-  // Browser chrome
-  ctx.fillStyle = '#10452a';
-  ctx.fillRect(0, 0, w, 18);
-  ctx.fillStyle = '#2f7748';
-  ctx.fillRect(0, 18, w, 14);
-  // Page
-  ctx.fillStyle = '#f4f9f6';
-  ctx.fillRect(10, 40, w - 20, h - 50);
-  ctx.fillStyle = '#16803c';
-  ctx.fillRect(22, 54, 120, 10);
-  ctx.fillStyle = '#cfe6d8';
-  ctx.fillRect(22, 74, w - 44, 6);
-  ctx.fillRect(22, 86, w - 70, 6);
-  ctx.fillRect(22, 98, w - 50, 6);
-  ctx.fillStyle = '#e3f2e9';
-  ctx.fillRect(22, 116, 90, 40);
-  ctx.fillRect(122, 116, 90, 40);
-  ctx.fillStyle = '#1d9648';
-  ctx.fillRect(22, h - 28, 70, 12);
-  ctx.font = '8px system-ui';
-  ctx.fillStyle = '#6f8f7d';
-  ctx.fillText(new Date().toLocaleTimeString(), w - 60, h - 12);
+  ctx.fillStyle = '#9FD2B4';
+  ctx.font = Math.max(11, Math.round(w / 34)) + 'px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text || 'Waiting for the computer...', w / 2, h / 2);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawImageFit(canvas, img) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.fillStyle = '#0d2b1a';
+  ctx.fillRect(0, 0, w, h);
+  const scale = Math.min(w / img.width, h / img.height);
+  const dw = img.width * scale, dh = img.height * scale;
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+function drawImageUrl(canvas, url) {
+  const img = new Image();
+  img.onload = () => drawImageFit(canvas, img);
+  img.src = url;
 }
 
 function renderLogs() {
@@ -660,9 +677,18 @@ function toast(message, kind) {
 }
 
 async function toggleMonitoring(device, next) {
+  if (!device) return;
   state.monitor[device.id] = next;
   device.active_monitoring = next;
-  if (!state.monitor[device.id]) delete state.monitor[device.id];
+  if (next) {
+    if (!state.monitor[device.id + ':start']) state.monitor[device.id + ':start'] = Date.now();
+  } else {
+    delete state.monitor[device.id];
+    delete state.monitorLast[device.id];
+    delete state.monitorFrames[device.id];
+    delete state.monitorLastAt[device.id];
+    disconnectMonitor(device.id);
+  }
   renderMonitors();
   renderHealth();
   if (!state.demo) {
@@ -670,7 +696,7 @@ async function toggleMonitoring(device, next) {
       await api('/safe-learners/devices/' + device.id + '/monitor', {
         method: 'POST', body: JSON.stringify({ active: next }),
       });
-    } catch (e) { /* The guard flag is stored next to the policy on the device. */ }
+    } catch (e) { toast(e.message, 'error'); return; }
   }
   toast(next ? 'Active monitoring ON for ' + (device.student_name || device.display_name) : 'Active monitoring OFF', 'ok');
 }
@@ -771,6 +797,7 @@ async function generatePairingCode() {
 async function saveRules() {
   const browser = {
     whitelist: (state.rules.browser.whitelist || []).slice(),
+    home_url: ($('#home-url') ? $('#home-url').value.trim() : ''),
     block_external_links: $('#strict-toggles input[data-rule="block_external_links"]').checked,
     block_downloads: $('#strict-toggles input[data-rule="block_downloads"]').checked,
     disable_devtools: $('#strict-toggles input[data-rule="disable_devtools"]').checked,
@@ -785,7 +812,9 @@ async function saveRules() {
   };
   try {
     const result = await api('/safe-learners/rules', { method: 'PUT', body: JSON.stringify(state.rules) });
-    toast('Rules saved and pushed to ' + (result.devices || 0) + ' devices.', 'ok');
+    if (result.study) state.rules.browser.home_url = result.study.home_url || '';
+    const count = (result.study && result.study.allowed_domains || []).length;
+    toast('Rules saved (' + count + ' allowed website' + (count === 1 ? '' : 's') + '). Active computers get them within 20 seconds.', 'ok');
   } catch (e) { toast(e.message, 'error'); return; }
   updateScheduleSummary();
 }
@@ -886,39 +915,143 @@ function showPage(page) {
 
 let monitorTimer = null;
 
+state.monitorSockets = {};
+state.monitorLast = {};
+state.monitorFrames = {};
+state.monitorLastAt = {};
+state.monitorNextTry = {};
+state.monitorStartedByModal = {};
+
+function monitorSocketUrl(deviceId) {
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  return scheme + location.host + '/api/ws/monitoring?device_id=' + encodeURIComponent(deviceId)
+    + '&token=' + encodeURIComponent(token());
+}
+
+function connectMonitor(deviceId) {
+  if (state.monitorSockets[deviceId]) return;
+  let ws;
+  try { ws = new WebSocket(monitorSocketUrl(deviceId)); } catch (e) { return; }
+  state.monitorSockets[deviceId] = ws;
+  ws.onopen = () => updateMonitorLabels(deviceId);
+  ws.onmessage = (event) => {
+    let msg = null;
+    try { msg = JSON.parse(event.data); } catch (e) { return; }
+    if (msg && msg.type === 'frame' && msg.image) showFrame(deviceId, msg.image);
+  };
+  ws.onclose = () => {
+    if (state.monitorSockets[deviceId] === ws) delete state.monitorSockets[deviceId];
+    state.monitorNextTry[deviceId] = Date.now() + 3000;
+    updateMonitorLabels(deviceId);
+  };
+  ws.onerror = () => { try { ws.close(); } catch (e) {} };
+}
+
+function disconnectMonitor(deviceId) {
+  const ws = state.monitorSockets[deviceId];
+  if (!ws) return;
+  delete state.monitorSockets[deviceId];
+  try { ws.close(); } catch (e) {}
+}
+
+function showFrame(deviceId, dataUrl) {
+  state.monitorFrames[deviceId] = (state.monitorFrames[deviceId] || 0) + 1;
+  state.monitorLast[deviceId] = dataUrl;
+  state.monitorLastAt[deviceId] = Date.now();
+  const img = new Image();
+  img.onload = () => {
+    const card = $('#monitor-grid [data-canvas="' + deviceId + '"]');
+    if (card) drawImageFit(card, img);
+    const modal = $('#monitor-modal');
+    if (!modal.hidden && modal.dataset.device === deviceId) drawImageFit($('#mm-canvas'), img);
+    updateMonitorLabels(deviceId);
+  };
+  img.src = dataUrl;
+}
+
+function updateMonitorLabels(deviceId) {
+  const tag = $('#monitor-grid [data-live="' + deviceId + '"]');
+  if (tag) {
+    const count = state.monitorFrames[deviceId] || 0;
+    tag.textContent = count > 0 ? '● LIVE' : '○ CONNECTING';
+  }
+}
+
 function tickMonitors() {
-  const running = Object.keys(state.monitor).filter((id) => state.monitor[id]);
-  if (!running.length && !state.devices.some((d) => d.active_monitoring)) return;
-  $$('#monitor-grid [data-timer]').forEach((el) => {
-    const id = el.dataset.timer;
-    const started = state.monitor[id + ':start'] || (state.monitor[id + ':start'] = Date.now());
-    el.textContent = fmtTimer(Math.floor((Date.now() - started) / 1000));
-  });
-  $$('#monitor-grid [data-canvas]').forEach((canvas) => {
-    if (state.monitor[canvas.dataset.canvas] || (state.devices.find((d) => d.id === canvas.dataset.canvas) || {}).active_monitoring) {
-      drawFrame(canvas);
+  const watched = state.devices.filter((d) => state.monitor[d.id] || d.active_monitoring);
+  watched.forEach((d) => {
+    const id = d.id;
+    if (!state.monitorSockets[id]) {
+      const due = state.monitorNextTry[id] || 0;
+      if (Date.now() >= due) {
+        state.monitorNextTry[id] = Date.now() + 3000;
+        connectMonitor(id);
+      }
     }
+    const started = state.monitor[id + ':start'] || (state.monitor[id + ':start'] = Date.now());
+    const text = fmtTimer(Math.floor((Date.now() - started) / 1000));
+    const timer = $('#monitor-grid [data-timer="' + id + '"]');
+    if (timer) timer.textContent = text;
   });
+
   const modal = $('#monitor-modal');
   if (!modal.hidden) {
     const id = modal.dataset.device;
     const started = state.monitor[id + ':start'] || Date.now();
     $('#mm-timer').textContent = fmtTimer(Math.floor((Date.now() - started) / 1000));
+    const note = $('#mm-note');
+    const connected = !!state.monitorSockets[id];
+    const lastAt = state.monitorLastAt[id] || 0;
+    const frames = state.monitorFrames[id] || 0;
+    if (frames > 0 && Date.now() - lastAt < 5000) {
+      note.textContent = 'Live screen from the student computer. Last picture ' + Math.max(0, Math.round((Date.now() - lastAt) / 1000)) + 's ago.';
+    } else if (frames > 0) {
+      note.textContent = 'Live is on, but the last picture is old. Waiting for the computer. Check that the student app is open and online.';
+    } else if (connected) {
+      note.textContent = 'Connected. Waiting for the computer to send its first picture. It starts when monitoring is ON in the student app.';
+    } else {
+      note.textContent = 'Connecting to the computer...';
+    }
   }
 }
 
-function openMonitorModal(device) {
+async function openMonitorModal(device) {
+  const alreadyOn = !!device.active_monitoring;
+  if (!state.monitor[device.id]) state.monitor[device.id + ':start'] = Date.now();
   state.monitor[device.id] = true;
-  device.active_monitoring = true;
-  if (!state.monitor[device.id + ':start']) state.monitor[device.id + ':start'] = Date.now();
   renderMonitors();
   renderHealth();
+  if (!alreadyOn) {
+    state.monitorStartedByModal[device.id] = true;
+    device.active_monitoring = true;
+    try {
+      await api('/safe-learners/devices/' + device.id + '/monitor', {
+        method: 'POST', body: JSON.stringify({ active: true }),
+      });
+    } catch (e) { toast(e.message, 'error'); }
+  }
   $('#mm-name').textContent = (device.student_name || 'Computer') + ' · ' + device.display_name;
-  $('#mm-note').textContent = 'Active monitoring is ON. ' + (device.display_name || 'This PC') + ' shows the monitoring banner to the student.';
+  $('#mm-note').textContent = 'Starting live view...';
   $('#monitor-modal').dataset.device = device.id;
   $('#monitor-modal').hidden = false;
-  const canvas = $('#mm-canvas');
-  drawFrame(canvas);
+  drawWaiting($('#mm-canvas'), 'Waiting for the computer...');
+  connectMonitor(device.id);
+  tickMonitors();
+}
+
+async function closeMonitorModal() {
+  const modal = $('#monitor-modal');
+  if (modal.hidden) return;
+  const id = modal.dataset.device;
+  modal.hidden = true;
+  if (!id) return;
+  if (state.monitorStartedByModal[id]) {
+    delete state.monitorStartedByModal[id];
+    const device = state.devices.find((d) => String(d.id) === String(id));
+    if (device) await toggleMonitoring(device, false);
+  } else {
+    disconnectMonitor(id);
+  }
 }
 
 /* ─────────────────────────────── wiring ─────────────────────────────── */
@@ -974,7 +1107,7 @@ function bind() {
     }
     if (event.key === 'Escape') {
       closeDrawer();
-      $('#monitor-modal').hidden = true;
+      closeMonitorModal();
     }
   });
 
@@ -1093,9 +1226,9 @@ function bind() {
     const device = state.devices.find((d) => String(d.id) === String(box.dataset.watch));
     if (device) openMonitorModal(device);
   });
-  $('#mm-close').addEventListener('click', () => { $('#monitor-modal').hidden = true; });
+  $('#mm-close').addEventListener('click', closeMonitorModal);
   $('#monitor-modal').addEventListener('click', (event) => {
-    if (event.target.id === 'monitor-modal') $('#monitor-modal').hidden = true;
+    if (event.target.id === 'monitor-modal') closeMonitorModal();
   });
 
   // Pricing
