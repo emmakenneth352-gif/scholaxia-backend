@@ -309,10 +309,16 @@ function renderStudents() {
       <td class="muted">${safe(s.class_name || '—')}</td>
       <td>${s.device_id
         ? '<span class="mono">' + safe(s.device_code || s.device_name || '') + '</span><br><span class="tiny muted">' + safe(s.device_name || '') + '</span>'
+          + (s.activation_status === 'AWAITING_ADMIN_APPROVAL' ? '<br><span class="status inactive">Awaiting approval</span>' : '')
+          + (s.activation_status === 'ACTIVE' ? '<br><span class="status active">Active</span>' : '')
+          + (s.active_monitoring ? ' <span class="status expired">Monitored</span>' : '')
         : '<span class="tiny muted">Not on a computer</span>'}</td>
       <td>${s.device_id ? '<span class="status ' + statusClass(s.guard_status) + '">' + safe(s.guard_status || '') + '</span>' : '<span class="status inactive">—</span>'}</td>
       <td class="right"><div class="row-actions">
+        ${s.device_id && s.activation_status === 'AWAITING_ADMIN_APPROVAL' ? '<button class="btn primary small" data-act="approve-device" data-id="' + safe(s.device_id) + '">Approve / Activate</button>' : ''}
+        ${s.device_id && s.activation_status === 'ACTIVE' ? '<button class="btn ghost small" data-act="deactivate-device" data-id="' + safe(s.device_id) + '">Deactivate computer</button>' : ''}
         <button class="btn ${s.activation_allowed ? 'ghost' : 'primary'} small" data-act="allow" data-id="${safe(s.id)}" data-allowed="${s.activation_allowed ? '1' : '0'}">${s.activation_allowed ? 'Activation on' : 'Activate'}</button>
+        <button class="btn ghost small" data-act="code" data-id="${safe(s.id)}">Code</button>
         <button class="btn ghost small" data-act="password" data-id="${safe(s.id)}">${s.has_login ? 'New password' : 'Set password'}</button>
         <button class="btn ghost small" data-act="remove-student" data-id="${safe(s.id)}">Remove</button>
       </div></td>
@@ -353,6 +359,23 @@ async function loadStudents() {
     state.students = r.students || [];
     state.studentDevices = r.devices || [];
     renderStudents();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function approveDevice(deviceId) {
+  try {
+    await api('/safe-learners/devices/' + deviceId + '/approve', { method: 'POST', body: '{}' });
+    await loadStudents();
+    toast('Device approved. Lockdown is active on that computer.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function deactivateDevice(deviceId) {
+  if (!confirm('Deactivate this computer? It will be unlocked and the student can sign out.')) return;
+  try {
+    await api('/safe-learners/devices/' + deviceId + '/deactivate', { method: 'POST', body: '{}' });
+    await loadStudents();
+    toast('Computer deactivated and unlocked.', 'ok');
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -974,6 +997,8 @@ function bind() {
     const btn = event.target.closest('button[data-act]');
     if (!btn) return;
     if (btn.dataset.act === 'allow') toggleStudentActivation(btn.dataset.id, btn.dataset.allowed === '1');
+    if (btn.dataset.act === 'approve-device') approveDevice(btn.dataset.id);
+    if (btn.dataset.act === 'deactivate-device') deactivateDevice(btn.dataset.id);
     if (btn.dataset.act === 'code') showStudentCode(btn.dataset.id);
     if (btn.dataset.act === 'password') openPasswordModal(btn.dataset.id);
     if (btn.dataset.act === 'remove-student') removeStudent(btn.dataset.id);

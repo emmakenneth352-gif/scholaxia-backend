@@ -199,6 +199,49 @@ def _device_status(device: EnrolledDevice) -> str:
     return "Offline"
 
 
+ACTIVATION_STATUSES = {
+    "PENDING_ACTIVATION",
+    "AWAITING_ADMIN_APPROVAL",
+    "ACTIVE",
+    "DEACTIVATED",
+}
+
+
+def _activation_status(device: EnrolledDevice | None) -> str:
+    """Two-step activation state: code accepted, then admin approval."""
+    if device is None:
+        return "PENDING_ACTIVATION"
+    policy = device.policy if isinstance(device.policy, dict) else {}
+    status = str(policy.get("activation_status") or "").strip().upper()
+    if status in ACTIVATION_STATUSES:
+        return status
+    # Devices enrolled before the approval step existed are already locked in.
+    return "ACTIVE" if str(device.state or "").upper() == "LOCKED" else "PENDING_ACTIVATION"
+
+
+def _device_monitored(device: EnrolledDevice | None) -> bool:
+    if device is None:
+        return False
+    policy = device.policy if isinstance(device.policy, dict) else {}
+    return bool(policy.get("active_monitoring"))
+
+
+async def _scoped_device(db: AsyncSession, device_id: str, current_user: dict) -> EnrolledDevice:
+    from uuid import UUID as _UUID
+
+    try:
+        parsed = _UUID(str(device_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Device not found")
+    device = await db.get(EnrolledDevice, parsed)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    school = _scope(current_user)
+    if school is not None and str(device.school_id) != school:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return device
+
+
 def _student_name_map(assignments, students) -> Dict[str, SafeLearnerStudent]:
     names = {str(row.id): row for row in students}
     out = {}
@@ -747,6 +790,8 @@ async def list_students(
                 "device_name": device.display_name if device is not None else None,
                 "device_code": device.device_code if device is not None else None,
                 "guard_status": _device_status(device) if device is not None else None,
+                "activation_status": _activation_status(device),
+                "active_monitoring": _device_monitored(device),
                 "activation_code": pending.get(str(student.id)),
                 "login_id": student.student_code,
                 "has_login": student.student_code in login_ids,
@@ -763,6 +808,8 @@ async def list_students(
                 "display_name": device.display_name,
                 "device_code": device.device_code,
                 "guard_status": _device_status(device),
+                "activation_status": _activation_status(device),
+                "active_monitoring": _device_monitored(device),
             }
             for device in devices
         ],
@@ -1399,10 +1446,13 @@ async def self_activate(
                     is_active=True,
                 )
             )
+        if _activation_status(existing) != "ACTIVE":
+            _bump_policy(existing, activation_status="ACTIVE")
         await db.commit()
         return {
             "ok": True,
             "already": True,
+            "status": "ACTIVE",
             "device_id": str(existing.id),
             "device_code": existing.device_code,
             "school_name": await _school_name(db, school),
@@ -1411,6 +1461,8 @@ async def self_activate(
         }
 
     token = new_device_token()
+    fresh_policy = _default_policy()
+    fresh_policy["activation_status"] = "ACTIVE"
     device = EnrolledDevice(
         school_id=school,
         display_name=(body.display_name or body.hardware_uuid)[:120],
@@ -1422,7 +1474,7 @@ async def self_activate(
         recovery_secret=new_recovery_secret(),
         state="LOCKED",
         policy_version=1,
-        policy=_default_policy(),
+        policy=fresh_policy,
         last_seen_at=_now(),
     )
     db.add(device)
@@ -1441,6 +1493,7 @@ async def self_activate(
     return {
         "ok": True,
         "already": False,
+        "status": "ACTIVE",
         "device_id": str(device.id),
         "device_code": device.device_code,
         "device_token": token,
@@ -1449,6 +1502,319 @@ async def self_activate(
         "state": device.state,
         "policy_version": device.policy_version,
         "api_base_url": _api_base(request),
+    }
+
+
+async def _consume_student_code(db: AsyncSession, code: str) -> None:
+    stored_codes = await _setting(db, STUDENT_CODES_KEY)
+    if not isinstance(stored_codes, dict) or code not in stored_codes:
+        return
+    stored_codes.pop(code, None)
+    row = (
+        await db.execute(select(PlatformSetting).where(PlatformSetting.key == STUDENT_CODES_KEY))
+    ).scalar_one_or_none()
+    if row is not None:
+        row.value = json.dumps(stored_codes)
+
+
+class ActivateCodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+    hardware_uuid: str = Field(min_length=4, max_length=120)
+    display_name: str | None = Field(default=None, max_length=120)
+    os_version: str = Field(default="", max_length=160)
+    edition: str = Field(default="", max_length=60)
+
+
+@router.post("/devices/activate-code", status_code=201)
+async def activate_with_code(
+    body: ActivateCodeIn,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Step one of the two-step activation: the student types the admin's code.
+
+    A valid code binds this login and computer to the student on the register,
+    but the computer stays unlocked in ``AWAITING_ADMIN_APPROVAL`` until the
+    school admin presses Approve / Activate Device in the dashboard.
+    """
+    from uuid import UUID as _UUID
+
+    role = str(current_user.get("role") or "").lower()
+    if role != "student":
+        raise HTTPException(status_code=403, detail="Only a student account can activate a computer with a code.")
+
+    code = "".join(ch for ch in (body.code or "") if ch.isdigit())
+    stored_codes = await _setting(db, STUDENT_CODES_KEY)
+    info = stored_codes.get(code) if isinstance(stored_codes, dict) else None
+    expires = _iso_to_dt(info.get("expires_at")) if isinstance(info, dict) else None
+    if not isinstance(info, dict) or (expires is not None and expires < _now()):
+        raise HTTPException(
+            status_code=404,
+            detail="That activation code is not correct or has expired. Ask your school admin for a new one.",
+        )
+
+    school = str(info.get("school_id") or "").strip()
+    student = (
+        await db.execute(
+            select(SafeLearnerStudent).where(
+                SafeLearnerStudent.id == str(info.get("student_id")),
+                SafeLearnerStudent.school_id == school,
+                SafeLearnerStudent.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(
+            status_code=404, detail="That activation code is no longer valid. Ask your school admin for a new one."
+        )
+
+    # The code names the student. Tie this login to that student and school so
+    # the admin sees one person on the register and on the computer.
+    user_id = str(current_user.get("sub") or "")
+    user_row = await db.get(User, _UUID(user_id)) if user_id else None
+    if user_row is not None and str(getattr(user_row, "school_id", "") or "") != school:
+        try:
+            user_row.school_id = _UUID(school)
+        except ValueError:
+            pass
+    profile = (
+        await db.execute(select(StudentProfile).where(StudentProfile.user_id == user_id))
+    ).scalar_one_or_none()
+    if profile is None:
+        db.add(
+            StudentProfile(
+                user_id=user_id,
+                selected_subjects=[],
+                school_student_id=student.student_code,
+                education_level=(student.class_name or None),
+            )
+        )
+    elif str(profile.school_student_id or "") != student.student_code:
+        profile.school_student_id = student.student_code
+
+    existing = (
+        await db.execute(
+            select(EnrolledDevice).where(
+                EnrolledDevice.hardware_uuid == body.hardware_uuid,
+                EnrolledDevice.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        link = (
+            await db.execute(
+                select(SafeLearnerAssignment).where(
+                    SafeLearnerAssignment.device_id == existing.id,
+                    SafeLearnerAssignment.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if link is None or str(link.student_id) != str(student.id):
+            raise HTTPException(
+                status_code=409,
+                detail="This computer is already activated for another student. Ask your school admin to remove it first.",
+            )
+        await _consume_student_code(db, code)
+        await db.commit()
+        return {
+            "ok": True,
+            "already": True,
+            "status": _activation_status(existing),
+            "device_id": str(existing.id),
+            "device_code": existing.device_code,
+            "school_name": await _school_name(db, school),
+            "student_name": student.full_name,
+            "message": "This computer is already approved for you.",
+        }
+
+    token = new_device_token()
+    pending_policy = _default_policy()
+    pending_policy["state"] = "unlocked"
+    pending_policy["activation_status"] = "AWAITING_ADMIN_APPROVAL"
+    pending_policy["active_monitoring"] = False
+    device = EnrolledDevice(
+        school_id=school,
+        display_name=(body.display_name or body.hardware_uuid)[:120],
+        device_code=await _next_device_code(db, school),
+        hardware_uuid=body.hardware_uuid,
+        os_version=body.os_version[:160],
+        edition=body.edition[:60],
+        device_token_hash=hash_device_token(token),
+        recovery_secret=new_recovery_secret(),
+        state="UNLOCKED",
+        policy_version=1,
+        policy=pending_policy,
+        last_seen_at=_now(),
+    )
+    db.add(device)
+    await db.flush()
+    db.add(
+        SafeLearnerAssignment(
+            school_id=school,
+            student_id=student.id,
+            device_id=device.id,
+            context="classroom",
+            assigned_by="activation code",
+            is_active=True,
+        )
+    )
+    await _consume_student_code(db, code)
+    await db.commit()
+    return {
+        "ok": True,
+        "already": False,
+        "status": "AWAITING_ADMIN_APPROVAL",
+        "device_id": str(device.id),
+        "device_code": device.device_code,
+        "device_token": token,
+        "school_name": await _school_name(db, school),
+        "student_name": student.full_name,
+        "message": "Code accepted. Waiting for your school admin to approve this computer.",
+    }
+
+
+@router.get("/devices/activation-status")
+async def activation_status_for_student(
+    hardware_uuid: str = Query(default="", max_length=120),
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the app shows on the Activate Device screen for this login."""
+    role = str(current_user.get("role") or "").lower()
+    if role != "student":
+        raise HTTPException(status_code=403, detail="Sign in with a student account.")
+
+    empty = {
+        "status": "PENDING_ACTIVATION",
+        "device_id": None,
+        "device_code": None,
+        "school_name": None,
+        "student_name": None,
+        "active_monitoring": False,
+        "monitored": False,
+    }
+    if not hardware_uuid:
+        return empty
+
+    device = (
+        await db.execute(
+            select(EnrolledDevice).where(
+                EnrolledDevice.hardware_uuid == hardware_uuid,
+                EnrolledDevice.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if device is None:
+        return empty
+
+    # Only the student on this computer may read its state.
+    user_id = str(current_user.get("sub") or "")
+    profile = (
+        await db.execute(select(StudentProfile).where(StudentProfile.user_id == user_id))
+    ).scalar_one_or_none()
+    student_code = str(getattr(profile, "school_student_id", "") or "")
+    student = None
+    if student_code:
+        student = (
+            await db.execute(
+                select(SafeLearnerStudent).where(
+                    SafeLearnerStudent.school_id == device.school_id,
+                    SafeLearnerStudent.student_code == student_code,
+                    SafeLearnerStudent.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+    if student is None:
+        return empty
+    # The computer must have belonged to this student (also after a deactivation,
+    # when the active link has already ended).
+    owned = (
+        await db.execute(
+            select(SafeLearnerAssignment.id).where(
+                SafeLearnerAssignment.device_id == device.id,
+                SafeLearnerAssignment.student_id == student.id,
+            )
+        )
+    ).first()
+    if owned is None:
+        return empty
+
+    status = _activation_status(device)
+    monitored = _device_monitored(device)
+    return {
+        "status": status,
+        "device_id": str(device.id),
+        "device_code": device.device_code,
+        "school_name": await _school_name(db, device.school_id),
+        "student_name": student.full_name,
+        "active_monitoring": monitored,
+        "monitored": monitored,
+    }
+
+
+@router.post("/safe-learners/devices/{device_id}/approve")
+async def approve_device(
+    device_id: str,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Step two of activation: the admin approves the pending computer.
+
+    Only now does lockdown start. The state becomes ACTIVE and LOCK_NOW is
+    queued so the guard locks the machine on its next check.
+    """
+    device = await _scoped_device(db, device_id, current_user)
+    _bump_policy(device, activation_status="ACTIVE", state="locked")
+    device.state = "LOCKED"
+    await _queue_command(db, device, "LOCK_NOW", str(current_user.get("sub") or ""))
+    await db.commit()
+    return {
+        "ok": True,
+        "device_id": str(device.id),
+        "activation_status": "ACTIVE",
+        "state": device.state,
+        "policy_version": device.policy_version,
+    }
+
+
+@router.post("/safe-learners/devices/{device_id}/deactivate")
+async def deactivate_device(
+    device_id: str,
+    current_user: dict = Depends(require_school_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deactivate one computer: unlock Windows and free the student to sign out."""
+    device = await _scoped_device(db, device_id, current_user)
+    _bump_policy(device, activation_status="DEACTIVATED", state="unlocked")
+    device.state = "UNLOCKED"
+    ticket = sign_ticket(str(device.id), device.policy_version)
+    payload = {
+        "ticket": ticket["ticket"],
+        "expires_at": ticket["expires_at"],
+        "nonce": ticket["nonce"],
+    }
+    await _queue_command(db, device, "UNLOCK_NOW", str(current_user.get("sub") or ""), payload)
+
+    links = (
+        await db.execute(
+            select(SafeLearnerAssignment).where(
+                SafeLearnerAssignment.device_id == device.id,
+                SafeLearnerAssignment.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    now = _now()
+    for link in links:
+        link.is_active = False
+        link.ended_at = now
+    await db.commit()
+    return {
+        "ok": True,
+        "device_id": str(device.id),
+        "activation_status": "DEACTIVATED",
+        "state": device.state,
+        "policy_version": device.policy_version,
     }
 
 

@@ -114,3 +114,41 @@ r = requests.post(BASE + "/api/safe-learners/students", headers=H,
 ok("adopt existing app account", r.status_code == 201, (r.status_code, r.text[:200]))
 r = requests.post(BASE + "/api/v1/auth/login", json={"email": adopt_email, "password": "NewPass1234"}, timeout=30)
 ok("login after adopt with new password", r.status_code == 200, r.status_code)
+
+# Two-step activation: the student types a code, then the admin approves.
+code_email = f"code{tag}@example.com"
+r = requests.post(BASE + "/api/safe-learners/students", headers=H,
+                  json={"full_name": "Code Kid", "class_name": "ss1", "email": code_email,
+                        "password": "CodePass1234"}, timeout=30)
+ok("add code student", r.status_code == 201, r.status_code)
+code_sid = r.json()["student"]["id"]
+r = requests.post(BASE + f"/api/safe-learners/students/{code_sid}/activation-code", headers=H, timeout=30)
+ok("generate activation code", r.status_code == 200, r.status_code)
+code = r.json()["activation_code"]
+r = requests.post(BASE + "/api/v1/auth/login", json={"email": code_email, "password": "CodePass1234"}, timeout=30)
+ok("code student login", r.status_code == 200, r.status_code)
+CH = {"Authorization": "Bearer " + r.json()["access_token"]}
+hw = "CODETEST-" + tag
+r = requests.post(BASE + "/api/devices/activate-code", headers=CH,
+                  json={"code": "000000" if code != "000000" else "111111", "hardware_uuid": hw,
+                        "display_name": "CODETEST", "os_version": "Win", "edition": ""}, timeout=30)
+ok("wrong code refused", r.status_code == 404, r.status_code)
+r = requests.post(BASE + "/api/devices/activate-code", headers=CH,
+                  json={"code": code, "hardware_uuid": hw, "display_name": "CODETEST",
+                        "os_version": "Win", "edition": ""}, timeout=30)
+body = r.json() if r.status_code == 201 else r.text
+ok("code accepted -> awaiting approval", r.status_code == 201 and body.get("status") == "AWAITING_ADMIN_APPROVAL", (r.status_code, body))
+code_dev = body["device_id"] if r.status_code == 201 else None
+r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
+ok("status waiting", r.status_code == 200 and r.json().get("status") == "AWAITING_ADMIN_APPROVAL", r.text[:200])
+r = requests.get(BASE + "/api/safe-learners/students", headers=H, timeout=30)
+row = [s for s in r.json()["students"] if s["id"] == code_sid][0]
+ok("admin sees pending device", row["device_id"] == code_dev and row["activation_status"] == "AWAITING_ADMIN_APPROVAL", row)
+r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/approve", headers=H, json={}, timeout=30)
+ok("admin approves", r.status_code == 200 and r.json().get("activation_status") == "ACTIVE", r.text[:200])
+r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
+ok("status active", r.status_code == 200 and r.json().get("status") == "ACTIVE", r.text[:200])
+r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/deactivate", headers=H, json={}, timeout=30)
+ok("admin deactivates", r.status_code == 200 and r.json().get("activation_status") == "DEACTIVATED", r.text[:200])
+r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
+ok("status deactivated", r.status_code == 200 and r.json().get("status") == "DEACTIVATED", r.text[:200])
