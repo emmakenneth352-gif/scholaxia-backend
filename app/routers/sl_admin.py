@@ -569,17 +569,28 @@ async def _create_student_login(
             await db.execute(select(User).where(func.lower(User.email) == address))
         ).scalar_one_or_none()
         if taken is not None:
-            # A student who signed up in the app has no school yet. Take that
-            # account over instead of refusing the email, so one click links it.
+            # A student who signed up in the app has no school register row yet.
+            # Take that account over instead of refusing the email, so one click
+            # links it to this school.
             has_profile = (
                 await db.execute(
                     select(StudentProfile).where(StudentProfile.user_id == taken.id)
                 )
             ).scalar_one_or_none()
+            on_register = False
+            if has_profile is not None and getattr(has_profile, "school_student_id", None):
+                linked = (
+                    await db.execute(
+                        select(SafeLearnerStudent).where(
+                            SafeLearnerStudent.student_code == has_profile.school_student_id,
+                            SafeLearnerStudent.is_active.is_(True),
+                        )
+                    )
+                ).scalars().first()
+                on_register = linked is not None
             can_adopt = (
                 str(getattr(taken, "role", "")).lower().endswith("student")
-                and not getattr(taken, "school_id", None)
-                and has_profile is None
+                and not on_register
             )
             if can_adopt:
                 taken.school_id = school
@@ -587,14 +598,18 @@ async def _create_student_login(
                 taken.full_name = student.full_name
                 taken.is_active = True
                 taken.is_verified = True
-                db.add(
-                    StudentProfile(
-                        user_id=taken.id,
-                        selected_subjects=[],
-                        school_student_id=student.student_code,
-                        education_level=(student.class_name or None),
+                if has_profile is None:
+                    db.add(
+                        StudentProfile(
+                            user_id=taken.id,
+                            selected_subjects=[],
+                            school_student_id=student.student_code,
+                            education_level=(student.class_name or None),
+                        )
                     )
-                )
+                else:
+                    has_profile.school_student_id = student.student_code
+                    has_profile.education_level = student.class_name or None
                 await db.flush()
                 return
             raise HTTPException(status_code=409, detail="That email already has an account. Use another one.")
