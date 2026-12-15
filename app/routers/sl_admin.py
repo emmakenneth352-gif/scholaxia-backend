@@ -1805,9 +1805,24 @@ async def deactivate_device(
         )
     ).scalars().all()
     now = _now()
+    student_ids = set()
     for link in links:
+        student_ids.add(str(link.student_id))
         link.is_active = False
         link.ended_at = now
+
+    # Deactivation turns Activate off for those students too, so the next
+    # login does not lock the computer again until an admin presses Activate.
+    allow_stored = await _setting(db, ALLOW_KEY)
+    if isinstance(allow_stored, dict) and any(sid in allow_stored for sid in student_ids):
+        allowed = dict(allow_stored)
+        for sid in student_ids:
+            allowed.pop(sid, None)
+        row = (
+            await db.execute(select(PlatformSetting).where(PlatformSetting.key == ALLOW_KEY))
+        ).scalar_one_or_none()
+        if row is not None:
+            row.value = json.dumps(allowed)
     await db.commit()
     return {
         "ok": True,

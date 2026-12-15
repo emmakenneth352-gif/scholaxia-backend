@@ -148,6 +148,14 @@ r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/approve", heade
 ok("admin approves", r.status_code == 200 and r.json().get("activation_status") == "ACTIVE", r.text[:200])
 r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
 ok("status active", r.status_code == 200 and r.json().get("status") == "ACTIVE", r.text[:200])
+r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/monitor", headers=H, json={"active": True}, timeout=30)
+ok("admin turns monitoring on", r.status_code == 200, r.text[:160])
+r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
+ok("app sees monitoring flag", r.status_code == 200 and r.json().get("active_monitoring") is True, r.text[:200])
+r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/monitor", headers=H, json={"active": False}, timeout=30)
+ok("admin turns monitoring off", r.status_code == 200, r.text[:160])
+r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
+ok("app sees monitoring off", r.status_code == 200 and r.json().get("active_monitoring") is False, r.text[:200])
 r = requests.post(BASE + "/api/v1/auth/logout", headers=CH, json={}, timeout=30)
 ok("logout refused while active", r.status_code == 409, (r.status_code, r.text[:160]))
 r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
@@ -156,7 +164,27 @@ r = requests.post(BASE + f"/api/safe-learners/devices/{code_dev}/deactivate", he
 ok("admin deactivates", r.status_code == 200 and r.json().get("activation_status") == "DEACTIVATED", r.text[:200])
 r = requests.get(BASE + "/api/devices/activation-status", headers=CH, params={"hardware_uuid": hw}, timeout=30)
 ok("status deactivated", r.status_code == 200 and r.json().get("status") == "DEACTIVATED", r.text[:200])
+r = requests.get(BASE + "/api/safe-learners/students", headers=H, timeout=30)
+row = [s for s in r.json()["students"] if s["id"] == code_sid][0]
+ok("deactivate turns Activate off", row["activation_allowed"] is False and row["device_id"] is None, row)
 r = requests.post(BASE + "/api/v1/auth/logout", headers=CH, json={}, timeout=30)
 ok("logout allowed after deactivation", r.status_code == 200, (r.status_code, r.text[:160]))
 r = requests.post(BASE + "/api/v1/auth/login", json={"email": code_email, "password": "CodePass1234"}, timeout=30)
 ok("sign in again after logout", r.status_code == 200, r.status_code)
+
+# Another school also has STU-00001. Its student must not inherit a lock from
+# the active STU-00001 computer in the first school.
+r = requests.post(BASE + "/api/safe-learners/admin-signup",
+                  json={"email": f"adminb{tag}@example.com", "password": "AdminPass123",
+                        "full_name": "School B Admin", "school_name": "School B"}, timeout=30)
+ok("second school signup", r.status_code == 201, r.status_code)
+HB = {"Authorization": "Bearer " + r.json()["access_token"]}
+b_email = f"schoolb{tag}@example.com"
+r = requests.post(BASE + "/api/safe-learners/students", headers=HB,
+                  json={"full_name": "School B Kid", "class_name": "ss1", "email": b_email,
+                        "password": "KidPass1234"}, timeout=30)
+ok("add second school student", r.status_code == 201, (r.status_code, r.text[:160]))
+r = requests.post(BASE + "/api/v1/auth/login", json={"email": b_email, "password": "KidPass1234"}, timeout=30)
+BH = {"Authorization": "Bearer " + r.json()["access_token"]}
+r = requests.post(BASE + "/api/v1/auth/logout", headers=BH, json={}, timeout=30)
+ok("logout of other school student allowed", r.status_code == 200, (r.status_code, r.text[:160]))

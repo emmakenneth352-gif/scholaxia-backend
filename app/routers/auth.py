@@ -851,44 +851,44 @@ async def logout(current_user: dict = Depends(get_current_user), db: AsyncSessio
             await db.execute(select(StudentProfile).where(StudentProfile.user_id == user.id))
         ).scalar_one_or_none()
         code = str(getattr(profile, "school_student_id", "") or "").strip()
-        if code:
-            student = (
+        school = str(getattr(user, "school_id", "") or "").strip()
+        # Scope to this student's own school: another school may also have a
+        # student with the same code (STU-00001) and an active computer.
+        if code and school:
+            active_device = (
                 await db.execute(
-                    select(SafeLearnerStudent).where(
+                    select(EnrolledDevice)
+                    .join(
+                        SafeLearnerAssignment,
+                        SafeLearnerAssignment.device_id == EnrolledDevice.id,
+                    )
+                    .join(
+                        SafeLearnerStudent,
+                        SafeLearnerStudent.id == SafeLearnerAssignment.student_id,
+                    )
+                    .where(
                         SafeLearnerStudent.student_code == code,
+                        SafeLearnerStudent.school_id == school,
                         SafeLearnerStudent.is_active.is_(True),
+                        SafeLearnerAssignment.is_active.is_(True),
+                        EnrolledDevice.is_active.is_(True),
                     )
                 )
             ).scalars().first()
-            if student is not None:
-                active_device = (
-                    await db.execute(
-                        select(EnrolledDevice)
-                        .join(
-                            SafeLearnerAssignment,
-                            SafeLearnerAssignment.device_id == EnrolledDevice.id,
-                        )
-                        .where(
-                            SafeLearnerAssignment.student_id == student.id,
-                            SafeLearnerAssignment.is_active.is_(True),
-                            EnrolledDevice.is_active.is_(True),
-                        )
+            if active_device is not None:
+                policy = active_device.policy if isinstance(active_device.policy, dict) else {}
+                status = str(policy.get("activation_status") or "").upper()
+                locked = status == "ACTIVE" or (
+                    not status and str(active_device.state or "").upper() == "LOCKED"
+                )
+                if locked:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "This computer is active and locked. Ask your school admin to "
+                            "deactivate it before you sign out."
+                        ),
                     )
-                ).scalars().first()
-                if active_device is not None:
-                    policy = active_device.policy if isinstance(active_device.policy, dict) else {}
-                    status = str(policy.get("activation_status") or "").upper()
-                    locked = status == "ACTIVE" or (
-                        not status and str(active_device.state or "").upper() == "LOCKED"
-                    )
-                    if locked:
-                        raise HTTPException(
-                            status_code=409,
-                            detail=(
-                                "This computer is active and locked. Ask your school admin to "
-                                "deactivate it before you sign out."
-                            ),
-                        )
 
     user.token_version = int(user.token_version or 0) + 1
     await db.commit()
