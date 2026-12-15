@@ -1,6 +1,7 @@
 import logging
 import secrets
 from datetime import datetime
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,7 @@ from sqlalchemy import select, text, func
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from typing import Optional
 from app.core.database import get_db
+from app.core.deps import get_current_user
 from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, issue_auth_tokens
 from app.core.config import settings
 from app.models.user import User, UserRole, StudentProfile, TeacherProfile, VendorProfile, KindProfile
@@ -825,6 +827,72 @@ async def login(request: Request, db: AsyncSession = Depends(get_db)):
 @router.post("/login-form")
 async def login_form(request: Request, db: AsyncSession = Depends(get_db)):
     return await login(request, db)
+
+
+@router.post("/logout")
+async def logout(current_user: dict = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Sign out. Refused while the student's computer is ACTIVE and locked.
+
+    Bumping token_version invalidates the session token everywhere. A student
+    whose active device is locked cannot reach that point: the admin must
+    deactivate the computer first.
+    """
+    sub = str(current_user.get("sub") or "")
+    user = await db.get(User, UUID(sub)) if sub else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    role = str(current_user.get("role") or "").lower()
+    if role.endswith("student"):
+        from app.models.device import EnrolledDevice
+        from app.models.safe_learners import SafeLearnerAssignment, SafeLearnerStudent
+
+        profile = (
+            await db.execute(select(StudentProfile).where(StudentProfile.user_id == user.id))
+        ).scalar_one_or_none()
+        code = str(getattr(profile, "school_student_id", "") or "").strip()
+        if code:
+            student = (
+                await db.execute(
+                    select(SafeLearnerStudent).where(
+                        SafeLearnerStudent.student_code == code,
+                        SafeLearnerStudent.is_active.is_(True),
+                    )
+                )
+            ).scalars().first()
+            if student is not None:
+                active_device = (
+                    await db.execute(
+                        select(EnrolledDevice)
+                        .join(
+                            SafeLearnerAssignment,
+                            SafeLearnerAssignment.device_id == EnrolledDevice.id,
+                        )
+                        .where(
+                            SafeLearnerAssignment.student_id == student.id,
+                            SafeLearnerAssignment.is_active.is_(True),
+                            EnrolledDevice.is_active.is_(True),
+                        )
+                    )
+                ).scalars().first()
+                if active_device is not None:
+                    policy = active_device.policy if isinstance(active_device.policy, dict) else {}
+                    status = str(policy.get("activation_status") or "").upper()
+                    locked = status == "ACTIVE" or (
+                        not status and str(active_device.state or "").upper() == "LOCKED"
+                    )
+                    if locked:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=(
+                                "This computer is active and locked. Ask your school admin to "
+                                "deactivate it before you sign out."
+                            ),
+                        )
+
+    user.token_version = int(user.token_version or 0) + 1
+    await db.commit()
+    return {"ok": True, "message": "Signed out."}
 
 
 async def _find_school_student(db: AsyncSession, identifier: str):
