@@ -140,14 +140,12 @@ def _default_policy() -> dict:
         "browser": {
             "mode": "STRICT_ALLOWLIST",
             "safeSearch": True,
-            "allowedDomains": [
-                "scholaxia1.onrender.com",
-                "*.khanacademy.org",
-                "*.wikipedia.org",
-            ],
+            # Empty by default: the study browser shows its own start page until
+            # the school admin sets a whitelist in Browser & App Rules.
+            "allowedDomains": [],
             "blockedKeywords": ["vpn", "proxy", "unblocked games"],
             "downloadDomains": [],
-            "homeUrl": "https://scholaxia1.onrender.com/portal-app.html",
+            "homeUrl": "",
             "blockedPageHtml": "",
         },
         "hardening": _default_hardening(),
@@ -452,7 +450,13 @@ async def get_policy(
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304)
 
-    payload = json.dumps(_policy_payload(device, request))
+    # The study browser always follows the school admin's Browser & App Rules.
+    # When the admin set no whitelist or start page, the browser shows its own
+    # start page instead of a hard-coded portal.
+    from app.routers.sl_admin import _apply_study_to_policy, _study_for_school
+
+    study = await _study_for_school(db, str(device.school_id or "") or None)
+    payload = json.dumps(_apply_study_to_policy(_policy_payload(device, request), study))
     return Response(
         content=payload,
         media_type="application/json",

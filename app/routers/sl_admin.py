@@ -258,6 +258,24 @@ async def _study_for_school(db: AsyncSession, school_id: str | None) -> dict:
     return _rules_study_payload(rules)
 
 
+def _apply_study_to_policy(policy: dict, study: dict) -> dict:
+    """Put the school's Browser & App Rules into a guard policy.
+
+    No portal URL is ever added here. When the admin has not set a start page
+    or a whitelist, the study browser shows its own start page instead.
+    """
+    out = dict(policy or {})
+    browser = dict(out.get("browser") or {})
+    browser["mode"] = "STRICT_ALLOWLIST"
+    browser["safeSearch"] = True
+    browser["allowedDomains"] = list(study.get("allowed_domains") or [])
+    browser["homeUrl"] = study.get("home_url") or ""
+    if "blockedKeywords" not in browser:
+        browser["blockedKeywords"] = list(_default_policy()["browser"]["blockedKeywords"])
+    out["browser"] = browser
+    return out
+
+
 def _device_status(device: EnrolledDevice) -> str:
     if str(device.id) in _sockets:
         return "Protected"
@@ -1272,7 +1290,7 @@ async def activate_with_pin(
         recovery_secret=secret,
         state="LOCKED",
         policy_version=1,
-        policy=_default_policy(),
+        policy=_apply_study_to_policy(_default_policy(), await _study_for_school(db, school)),
         last_seen_at=_now(),
     )
     db.add(device)
@@ -1516,7 +1534,9 @@ async def self_activate(
                 )
             )
         if _activation_status(existing) != "ACTIVE":
-            _bump_policy(existing, activation_status="ACTIVE")
+            study = await _study_for_school(db, school)
+            existing.policy = _apply_study_to_policy(dict(existing.policy or {}), study)
+            _bump_policy(existing, activation_status="ACTIVE", browser=existing.policy["browser"])
         await db.commit()
         return {
             "ok": True,
@@ -1530,7 +1550,7 @@ async def self_activate(
         }
 
     token = new_device_token()
-    fresh_policy = _default_policy()
+    fresh_policy = _apply_study_to_policy(_default_policy(), await _study_for_school(db, school))
     fresh_policy["activation_status"] = "ACTIVE"
     device = EnrolledDevice(
         school_id=school,
@@ -1698,7 +1718,7 @@ async def activate_with_code(
         }
 
     token = new_device_token()
-    pending_policy = _default_policy()
+    pending_policy = _apply_study_to_policy(_default_policy(), await _study_for_school(db, school))
     pending_policy["state"] = "unlocked"
     pending_policy["activation_status"] = "AWAITING_ADMIN_APPROVAL"
     pending_policy["active_monitoring"] = False
@@ -1837,7 +1857,10 @@ async def approve_device(
     queued so the guard locks the machine on its next check.
     """
     device = await _scoped_device(db, device_id, current_user)
-    _bump_policy(device, activation_status="ACTIVE", state="locked")
+    study = await _study_for_school(db, str(device.school_id or ""))
+    policy = _apply_study_to_policy(dict(device.policy or {}), study)
+    device.policy = policy
+    _bump_policy(device, activation_status="ACTIVE", state="locked", browser=policy["browser"])
     device.state = "LOCKED"
     await _queue_command(db, device, "LOCK_NOW", str(current_user.get("sub") or ""))
     await db.commit()
@@ -1910,10 +1933,12 @@ async def get_device_policy(
     device_id: str,
     request: Request,
     device: EnrolledDevice = Depends(get_device),
+    db: AsyncSession = Depends(get_db),
 ):
     """Policy for one computer. Uses the same device token as ``/api/v1``."""
     require_same_device(device, device_id)
-    return _policy_payload(device, request)
+    study = await _study_for_school(db, str(device.school_id or "") or None)
+    return _apply_study_to_policy(_policy_payload(device, request), study)
 
 
 class UnlockTicketIn(BaseModel):
