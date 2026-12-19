@@ -25,7 +25,8 @@ public sealed class SlApiClient
     {
         ApiBaseUrl = apiBaseUrl.TrimEnd('/');
         DeviceUid = deviceUid;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // 90 s covers the Render free-tier wake-up time.
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
     }
 
     /// <summary>
