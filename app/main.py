@@ -45,7 +45,7 @@ from app.routers import affiliate
 from app.routers import membership
 from app.routers import feature_access
 from app.routers import devices
-from app.routers import safe_learners, sl_admin
+from app.routers import safe_learners, sl_admin, sl_mvp
 from app.websockets.live_class_ws import live_class_endpoint
 
 
@@ -166,6 +166,8 @@ app.include_router(safe_learners.device_router, prefix="/api/v1")
 app.include_router(safe_learners.stream_router, prefix="/api/v1")
 # Safe Learners Admin Control Dashboard: spec paths without /v1.
 app.include_router(sl_admin.router, prefix="/api")
+# Safe Learners Ecosystem MVP (desktop app, guard, Chrome policy, payments).
+app.include_router(sl_mvp.router, prefix="/api")
 # The product spec calls the live relay WS /ws/monitoring; keep that exact path.
 app.add_api_websocket_route("/ws/monitoring", sl_admin.monitoring_socket)
 

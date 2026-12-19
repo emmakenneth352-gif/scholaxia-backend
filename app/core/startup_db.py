@@ -481,6 +481,11 @@ async def _run_schema_migrations() -> None:
     """
     try:
         async with engine.begin() as conn:
+            await conn.execute(text("CREATE SCHEMA IF NOT EXISTS safe_learners"))
+    except Exception as exc:
+        logger.warning("safe_learners schema skipped: %s", exc)
+    try:
+        async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
     except Exception as exc:
         logger.error("create_all failed (continuing with column migrations): %s", exc)
@@ -551,6 +556,59 @@ async def ensure_model_columns() -> None:
         logger.warning("ensure_model_columns failed: %s", exc)
     if added:
         logger.info("ensure_model_columns: %d column(s) added: %s", len(added), ", ".join(added))
+
+
+async def ensure_safe_learners_schema() -> None:
+    """Safe Learners MVP tables live in the dedicated ``safe_learners`` schema."""
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE SCHEMA IF NOT EXISTS safe_learners"))
+        sl_tables = [t for t in Base.metadata.sorted_tables if t.schema == "safe_learners"]
+        if sl_tables:
+            async with engine.begin() as conn:
+                await conn.run_sync(
+                    lambda sync_conn: Base.metadata.create_all(sync_conn, tables=sl_tables)
+                )
+    except Exception as exc:
+        logger.warning("ensure_safe_learners_schema: %s", exc)
+    stmts = (
+        # Default subscription plans (same seed as migration 001).
+        """
+        INSERT INTO safe_learners.subscription_plans
+            (name, description, duration_days, price_ngn, trial_days, grace_days, sort_order, is_active)
+        SELECT * FROM (VALUES
+            ('Monthly',  'One computer, full Chrome guard and study browser, billed every month.', 30, 3500.00, 7, 3, 1, TRUE),
+            ('Termly',   'One school term of protected study sessions.', 120, 12000.00, 7, 5, 2, TRUE),
+            ('Yearly',   'Best value: a full year of Safe Learners protection.', 365, 32000.00, 14, 7, 3, TRUE)
+        ) AS seed(name, description, duration_days, price_ngn, trial_days, grace_days, sort_order, is_active)
+        WHERE NOT EXISTS (SELECT 1 FROM safe_learners.subscription_plans)
+        """,
+        # Append-only audit log.
+        """
+        CREATE OR REPLACE FUNCTION safe_learners.reject_audit_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'safe_learners.audit_logs is append-only';
+        END;
+        $$
+        """,
+        "DROP TRIGGER IF EXISTS trg_sl_audit_immutable ON safe_learners.audit_logs",
+        """
+        CREATE TRIGGER trg_sl_audit_immutable
+            BEFORE UPDATE OR DELETE ON safe_learners.audit_logs
+            FOR EACH ROW EXECUTE FUNCTION safe_learners.reject_audit_mutation()
+        """,
+    )
+    for stmt in stmts:
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(stmt))
+        except Exception as exc:
+            logger.warning(
+                "safe_learners schema stmt skipped: %s -> %s",
+                " ".join(stmt.split())[:80],
+                exc,
+            )
 
 
 async def ensure_cbt_coupon_tables() -> None:
@@ -1024,6 +1082,10 @@ async def initialize_database() -> bool:
             settings.database_host,
             exc,
         )
+    try:
+        await ensure_safe_learners_schema()
+    except Exception as exc:
+        logger.warning("ensure_safe_learners_schema: %s", exc)
     try:
         await ensure_school_campus_schema()
     except Exception as exc:

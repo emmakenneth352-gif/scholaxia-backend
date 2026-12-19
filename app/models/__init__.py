@@ -83,6 +83,18 @@ from app.models.school_results import (
 )
 from app.models.ai_token import AiTokenWallet, AiTokenTransaction, AiTokenPlan
 from app.models.device import DeviceAuditEvent, DeviceCommand, DevicePairingCode, EnrolledDevice
+from app.models.sl_mvp import (
+    SLActivationCode,
+    SLAllowedDomain,
+    SLAuditLog,
+    SLDevice,
+    SLMonitoringSession,
+    SLOtpVerification,
+    SLPayment,
+    SLSubscriptionPlan,
+    SLTamperLog,
+    SLUser,
+)
 from app.models.safe_learners import (
     SafeLearnerAssignment,
     SafeLearnerGroup,

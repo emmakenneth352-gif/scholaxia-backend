@@ -72,3 +72,12 @@ scholaxia-desktop/.electron-profile/
 
 # one-shot GitHub release token (never commit)
 scripts/_gh_token.txt
+
+# Safe Learners .NET build output
+safe-learners/**/bin/
+safe-learners/**/obj/
+safe-learners/publish/
+safe-learners/**/*.user
+
+# Chrome extension signing key (keep private)
+safe-learners/extension/.keys/

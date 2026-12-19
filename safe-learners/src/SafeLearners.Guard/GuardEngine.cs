@@ -1,0 +1,623 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using SafeLearners.Core;
+
+namespace SafeLearners.Guard;
+
+/// <summary>
+/// LocalSystem enforcement brain. It locks ONLY for a verified Ed25519 ACTIVE
+/// snapshot, applies Chrome Enterprise Policies + full OS lockdown, keeps the
+/// control app, managed Chrome and approved apps alive, and rolls everything
+/// back on deactivation or offline unlock.
+/// </summary>
+public sealed class GuardEngine : IDisposable
+{
+    private readonly object _gate = new();
+    private readonly GuardStateStore _store = new();
+    private readonly HardwareProfile _hw = Hardware.GetProfile();
+    private readonly CancellationTokenSource _cts = new();
+
+    private bool _lockdownApplied;
+    private string _appliedFingerprint = "";
+    private string _appliedApprovedSignature = "";
+    private DateTimeOffset _paymentUntil = DateTimeOffset.MinValue;
+    private List<string> _paymentDomains = new();
+    private string _lastOpenedUrlId = "";
+    private DateTimeOffset _lastReassert = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastBootReassert = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastFullWatchdog = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastWatchdogLog = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastChromeLaunchAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastAppLaunchAt = DateTimeOffset.MinValue;
+    private string _lastLaunchUrl = "";
+    private bool _chromeMissingLogged;
+    private int _pinFailures;
+    private DateTimeOffset _pinLockedUntil = DateTimeOffset.MinValue;
+    private ProcessInterceptor? _interceptor;
+    private Thread? _loop;
+
+    public void Run(CancellationToken token)
+    {
+        _cts.Token.Register(() => { });
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _cts.Token);
+        var pipe = Task.Run(() => new PipeServer(this, linked.Token).RunAsync(), linked.Token);
+        _interceptor = new ProcessInterceptor(OnProcessStarted);
+        _interceptor.Start();
+        SlLog.Write(SlConstants.GuardLogPath,
+            $"Engine start. device={_hw.DeviceUid} edition={_hw.WindowsEdition} chrome={(string.IsNullOrEmpty(_hw.ChromePath) ? "MISSING" : _hw.ChromePath)}");
+        try
+        {
+            while (!linked.Token.IsCancellationRequested)
+            {
+                try { Tick(); }
+                catch (Exception ex) { SlLog.Write(SlConstants.GuardLogPath, "Tick error: " + ex.Message); }
+                Thread.Sleep(SlConstants.EnforcementTickMs);
+            }
+        }
+        finally
+        {
+            try { _interceptor?.Dispose(); } catch { }
+            try { linked.Cancel(); } catch { }
+            try { pipe.Wait(1000); } catch { }
+        }
+    }
+
+    public void RequestStop()
+    {
+        try { _cts.Cancel(); } catch { }
+    }
+
+    public void Dispose()
+    {
+        try { _interceptor?.Dispose(); } catch { }
+        try { _cts.Dispose(); } catch { }
+    }
+
+    private void OnProcessStarted()
+    {
+        lock (_gate)
+        {
+            if (!_store.State.IsLocked) return;
+            // Immediate default-deny kill for every newly started process.
+            // Managed/unmanaged Chrome is handled by the 250ms full watchdog.
+            WindowsPolicies.KillBlockedProcessesFast(_store.State.ApprovedApps);
+        }
+    }
+
+    // ------------------------------------------------------------ pipe API
+
+    public PipeResponse HandlePipeRequest(PipeRequest request)
+    {
+        switch ((request.Cmd ?? "").ToUpperInvariant())
+        {
+            case PipeCommands.Ping:
+                return new PipeResponse { Ok = true, Status = _store.State.Status };
+            case PipeCommands.GetState:
+                lock (_gate) return new PipeResponse { Ok = true, Status = _store.State.Status, State = CloneState() };
+            case PipeCommands.HasPin:
+                return new PipeResponse { Ok = true, HasPin = RecoveryPin.HasPin() };
+            case PipeCommands.Submit:
+                return HandleSubmit(request.Token);
+            case PipeCommands.UnlockTicket:
+                return HandleUnlockTicket(request.Token);
+            case PipeCommands.UnlockPin:
+                return HandleUnlockPin(request.Pin);
+            case PipeCommands.SetPin:
+                return HandleSetPin(request.OldPin, request.Pin);
+            case PipeCommands.PaymentSession:
+                return HandlePaymentSession(request.Domains, request.ExpiresEpoch);
+            case PipeCommands.ClearPaymentSession:
+                lock (_gate)
+                {
+                    _paymentDomains.Clear();
+                    _paymentUntil = DateTimeOffset.MinValue;
+                    Tick();
+                }
+                return new PipeResponse { Ok = true };
+            default:
+                return new PipeResponse { Ok = false, Error = "Unknown command" };
+        }
+    }
+
+    private GuardState CloneState()
+    {
+        var s = _store.State;
+        return new GuardState
+        {
+            Status = s.Status, IsActivated = s.IsActivated, IsMonitored = s.IsMonitored,
+            DeviceId = s.DeviceId, DeviceUid = s.DeviceUid,
+            AllowedSites = new List<string>(s.AllowedSites),
+            ApprovedApps = new List<string>(s.ApprovedApps),
+            PolicyVersion = s.PolicyVersion, SubscriptionStatus = s.SubscriptionStatus,
+            SubscriptionPlan = s.SubscriptionPlan, SubscriptionExpiresAt = s.SubscriptionExpiresAt,
+            StudyHomeUrl = s.StudyHomeUrl, SnapshotToken = s.SnapshotToken, IssuedAt = s.IssuedAt,
+            OpenUrl = s.OpenUrl, OpenUrlId = s.OpenUrlId, LocalUnlockAt = s.LocalUnlockAt,
+            UpdatedAt = s.UpdatedAt,
+        };
+    }
+
+    private PipeResponse HandleSubmit(string? token)
+    {
+        lock (_gate)
+        {
+            var envelope = new Envelope { Token = token ?? "" };
+            if (!SlSigning.TryReadSnapshot(envelope, out var snap, out var error) || snap == null)
+                return new PipeResponse { Ok = false, Error = error };
+
+            if (!string.IsNullOrEmpty(snap.DeviceUid) && !string.Equals(snap.DeviceUid, _hw.DeviceUid, StringComparison.OrdinalIgnoreCase))
+                return new PipeResponse { Ok = false, Error = "Snapshot is for another computer" };
+
+            var now = DateTimeOffset.UtcNow;
+            if (!DateTimeOffset.TryParse(snap.IssuedAt, out var issued))
+                return new PipeResponse { Ok = false, Error = "Snapshot has no valid issued_at" };
+            if (DateTimeOffset.TryParse(snap.ExpiresAt, out var expires) && expires < now)
+                return new PipeResponse { Ok = false, Error = "Snapshot has expired" };
+
+            var state = _store.State;
+            // Replay protection: after a local unlock, ignore ACTIVE snapshots
+            // issued before that unlock (only a new admin approval re-locks).
+            if (string.Equals(snap.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(state.LocalUnlockAt)
+                && DateTimeOffset.TryParse(state.LocalUnlockAt, out var unlockedAt)
+                && issued <= unlockedAt)
+            {
+                return new PipeResponse { Ok = false, Error = "Snapshot predates local unlock; waiting for a new admin approval" };
+            }
+            if (string.Equals(snap.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) && !snap.IsActivated)
+                return new PipeResponse { Ok = false, Error = "Inconsistent ACTIVE snapshot" };
+
+            state.Status = (snap.Status ?? "DEACTIVATED").ToUpperInvariant();
+            state.IsActivated = snap.IsActivated && state.Status == "ACTIVE";
+            state.IsMonitored = snap.IsMonitored && state.Status == "ACTIVE";
+            state.DeviceId = snap.DeviceId;
+            state.DeviceUid = snap.DeviceUid;
+            state.AllowedSites = snap.AllowedSites ?? new List<string>();
+            state.ApprovedApps = snap.ApprovedApps ?? new List<string>();
+            state.PolicyVersion = snap.PolicyVersion;
+            state.SubscriptionStatus = snap.Subscription?.Status ?? "TRIAL";
+            state.SubscriptionPlan = snap.Subscription?.Plan?.Name;
+            state.SubscriptionExpiresAt = snap.Subscription?.ExpiresAt;
+            state.StudyHomeUrl = string.IsNullOrWhiteSpace(snap.StudyHomeUrl) ? SlConstants.StudyHomeUrl : snap.StudyHomeUrl;
+            state.SnapshotToken = token ?? "";
+            state.IssuedAt = snap.IssuedAt;
+            state.OpenUrl = snap.OpenUrl ?? "";
+            state.OpenUrlId = snap.OpenUrlId ?? "";
+            _store.Save();
+            Tick();
+            SlLog.Write(SlConstants.GuardLogPath,
+                $"Signed snapshot accepted: status={state.Status} sites={state.AllowedSites.Count} apps={state.ApprovedApps.Count} monitored={state.IsMonitored} policy=v{state.PolicyVersion}");
+            return new PipeResponse { Ok = true, Status = state.Status, State = CloneState() };
+        }
+    }
+
+    private PipeResponse HandleUnlockTicket(string? token)
+    {
+        lock (_gate)
+        {
+            var state = _store.State;
+            if (!SlSigning.TryReadOfflineUnlock(token, state.DeviceId, out var ticket, out var error) || ticket == null)
+                return new PipeResponse { Ok = false, Error = error };
+            if (state.UsedTicketIds.Contains(ticket.TicketId))
+                return new PipeResponse { Ok = false, Error = "This Offline Unlock Ticket was already used" };
+            state.UsedTicketIds.Add(ticket.TicketId);
+            PerformLocalUnlock("offline_unlock_ticket", ticket.IssuedBy);
+            return new PipeResponse { Ok = true, Status = state.Status, Message = "Unlocked with Offline Unlock Ticket" };
+        }
+    }
+
+    private PipeResponse HandleUnlockPin(string? pin)
+    {
+        lock (_gate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (now < _pinLockedUntil)
+            {
+                var wait = (int)Math.Ceiling((_pinLockedUntil - now).TotalSeconds);
+                return new PipeResponse { Ok = false, Error = $"Too many incorrect PIN attempts. Try again in {wait} seconds." };
+            }
+            if (!RecoveryPin.HasPin())
+                return new PipeResponse { Ok = false, Error = "No Master Recovery PIN is set on this computer" };
+            if (!RecoveryPin.Verify(pin ?? ""))
+            {
+                _pinFailures++;
+                if (_pinFailures >= 5)
+                {
+                    _pinFailures = 0;
+                    _pinLockedUntil = now.AddSeconds(30);
+                    SlLog.Write(SlConstants.GuardLogPath, "Master Recovery PIN locked for 30s after 5 failed attempts");
+                    return new PipeResponse { Ok = false, Error = "Too many incorrect PIN attempts. Try again in 30 seconds." };
+                }
+                return new PipeResponse { Ok = false, Error = "Incorrect Master Recovery PIN" };
+            }
+            _pinFailures = 0;
+            _pinLockedUntil = DateTimeOffset.MinValue;
+            PerformLocalUnlock("master_recovery_pin", "local");
+            return new PipeResponse { Ok = true, Status = _store.State.Status, Message = "Unlocked with Master Recovery PIN" };
+        }
+    }
+
+    private PipeResponse HandleSetPin(string? oldPin, string? newPin)
+    {
+        lock (_gate)
+        {
+            var pin = (newPin ?? "").Trim();
+            if (!RecoveryPin.IsValidFormat(pin))
+                return new PipeResponse { Ok = false, Error = "PIN must be 6 to 64 digits" };
+            if (RecoveryPin.HasPin())
+            {
+                if (!RecoveryPin.Verify((oldPin ?? "").Trim()))
+                    return new PipeResponse { Ok = false, Error = "Current PIN is incorrect" };
+            }
+            else if (_store.State.IsLocked)
+            {
+                return new PipeResponse { Ok = false, Error = "Set the Master Recovery PIN before the device becomes ACTIVE" };
+            }
+            try
+            {
+                RecoveryPin.SetPin(pin);
+                SlLog.Write(SlConstants.GuardLogPath, "Master Recovery PIN set");
+                return new PipeResponse { Ok = true, Message = "Master Recovery PIN saved" };
+            }
+            catch (Exception ex)
+            {
+                return new PipeResponse { Ok = false, Error = ex.Message };
+            }
+        }
+    }
+
+    private PipeResponse HandlePaymentSession(List<string>? domains, long expiresEpoch)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var until = DateTimeOffset.FromUnixTimeSeconds(Math.Max(0, expiresEpoch));
+        if (until <= now || until > now.AddMinutes(60))
+            return new PipeResponse { Ok = false, Error = "Payment session expiry must be within 60 minutes" };
+        var allowed = new List<string>();
+        foreach (var raw in domains ?? new List<string>())
+        {
+            var domain = (raw ?? "").Trim().ToLowerInvariant();
+            if (domain.Length > 253 || !Regex.IsMatch(domain, @"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"))
+                return new PipeResponse { Ok = false, Error = "Invalid payment domain: " + domain };
+            if (!domain.EndsWith("paystack.com") && !domain.EndsWith("paystack.co") && !domain.EndsWith("flutterwave.com"))
+                return new PipeResponse { Ok = false, Error = "Domain is not a supported payment domain: " + domain };
+            allowed.Add(domain);
+        }
+        lock (_gate)
+        {
+            _paymentDomains = allowed;
+            _paymentUntil = until;
+            Tick();
+        }
+        SlLog.Write(SlConstants.GuardLogPath, $"Payment session allowlist: {string.Join(",", allowed)} until {until:O}");
+        return new PipeResponse { Ok = true, Message = "Payment whitelist active" };
+    }
+
+    private void PerformLocalUnlock(string reason, string actor)
+    {
+        var state = _store.State;
+        state.Status = "DEACTIVATED";
+        state.IsActivated = false;
+        state.IsMonitored = false;
+        state.LocalUnlockAt = DateTimeOffset.UtcNow.ToString("O");
+        state.UpdatedAt = DateTimeOffset.UtcNow.ToString("O");
+        _store.Save();
+        SlLog.Write(SlConstants.GuardLogPath, $"LOCAL UNLOCK ({reason}) by {actor}; transitioned to DEACTIVATED");
+        Tick(); // immediately remove policies + restore shell/explorer
+    }
+
+    // -------------------------------------------------------- enforcement loop
+
+    private static string Signature(IEnumerable<string>? values) =>
+        string.Join("|", (values ?? Array.Empty<string>())
+            .Select(v => (v ?? "").Trim().ToLowerInvariant())
+            .Where(v => v.Length > 0)
+            .Distinct()
+            .OrderBy(v => v, StringComparer.Ordinal));
+
+    private void Tick()
+    {
+        lock (_gate)
+        {
+            var state = _store.State;
+            var now = DateTimeOffset.UtcNow;
+            if (state.IsLocked)
+            {
+                if (_paymentUntil != DateTimeOffset.MinValue && now > _paymentUntil)
+                {
+                    _paymentUntil = DateTimeOffset.MinValue;
+                    _paymentDomains.Clear();
+                    SlLog.Write(SlConstants.GuardLogPath, "Payment session expired; whitelist revoked");
+                }
+                var activePaymentDomains = now <= _paymentUntil ? new List<string>(_paymentDomains) : new List<string>();
+                var allowed = state.AllowedSites ?? new List<string>();
+                var approved = state.ApprovedApps ?? new List<string>();
+                var approvedSignature = Signature(approved);
+                var fingerprint = Signature(allowed) + "#" + Signature(activePaymentDomains) + "#" +
+                                  state.PolicyVersion + "#" + approvedSignature;
+
+                if (!_lockdownApplied)
+                {
+                    ApplyChromePolicy(allowed, activePaymentDomains);
+                    WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved);
+                    _lockdownApplied = true;
+                    _lastReassert = now;
+                    _lastBootReassert = now;
+                    _lastFullWatchdog = now;
+                    _appliedFingerprint = fingerprint;
+                    _appliedApprovedSignature = approvedSignature;
+                    _lastOpenedUrlId = "";
+                    _lastChromeLaunchAt = DateTimeOffset.MinValue;
+                    WriteSyncStatus();
+                    SlLog.Write(SlConstants.GuardLogPath,
+                        $"LOCKDOWN ENGAGED (edition={(_hw.IsHomeEdition ? "Home" : "Pro+")}) allowed={allowed.Count} apps={approved.Count} payment={activePaymentDomains.Count}");
+                }
+                else if (fingerprint != _appliedFingerprint)
+                {
+                    ApplyChromePolicy(allowed, activePaymentDomains);
+                    if (approvedSignature != _appliedApprovedSignature)
+                    {
+                        // Approved app list changed: rebuild AppLocker / Shell Launcher.
+                        WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved);
+                        _appliedApprovedSignature = approvedSignature;
+                    }
+                    _appliedFingerprint = fingerprint;
+                    WriteSyncStatus();
+                    // Restart the kiosk browser so the study dashboard reflects the new allowlist immediately.
+                    WindowsPolicies.KillUnmanagedChrome();
+                    WindowsPolicies.KillByName("chrome");
+                    _lastLaunchUrl = "";
+                    _lastChromeLaunchAt = DateTimeOffset.MinValue;
+                    SlLog.Write(SlConstants.GuardLogPath,
+                        $"URLAllowlist updated live: {allowed.Count} site(s), apps={approved.Count}, payment={activePaymentDomains.Count}");
+                }
+                else if (now - _lastReassert > TimeSpan.FromMilliseconds(SlConstants.PolicyReassertMs))
+                {
+                    WindowsPolicies.AssertOsRegistry(_hw.IsHomeEdition, approved);
+                    ApplyChromePolicy(allowed, activePaymentDomains);
+                    _lastReassert = now;
+                }
+
+                if (now - _lastBootReassert > TimeSpan.FromMilliseconds(SlConstants.BootLockReassertMs))
+                {
+                    WindowsPolicies.ReassertBootLocks(_hw.IsHomeEdition, approved);
+                    _lastBootReassert = now;
+                }
+
+                // Fast default-deny process kill every 50ms (consoles, tools, explorer).
+                WindowsPolicies.KillBlockedProcessesFast(approved);
+
+                // Full watchdog: unmanaged Chrome, suspended apps, relaunch control app/browser every 250ms.
+                if (now - _lastFullWatchdog >= TimeSpan.FromMilliseconds(SlConstants.WatchdogMs))
+                {
+                    _lastFullWatchdog = now;
+                    EnforceProcessesFull(state, allowed, activePaymentDomains, approved, now);
+                }
+            }
+            else
+            {
+                if (_lockdownApplied || _appliedFingerprint.Length > 0 || _paymentDomains.Count > 0)
+                {
+                    Rollback();
+                }
+            }
+        }
+    }
+
+    private void Rollback()
+    {
+        try
+        {
+            SlLog.Write(SlConstants.GuardLogPath, "ROLLBACK: removing Chrome policies, restoring shell/explorer, hotkeys, recovery, USB and boot");
+            WindowsPolicies.KillByName("chrome");
+            KillInteractiveAgents();
+            WindowsPolicies.RestoreAll(keepData: true);
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(SlConstants.GuardLogPath, "Rollback error: " + ex.Message);
+        }
+        finally
+        {
+            _lockdownApplied = false;
+            _appliedFingerprint = "";
+            _appliedApprovedSignature = "";
+            _paymentUntil = DateTimeOffset.MinValue;
+            _paymentDomains.Clear();
+            _lastOpenedUrlId = "";
+            _lastLaunchUrl = "";
+            _lastReassert = DateTimeOffset.MinValue;
+            _lastBootReassert = DateTimeOffset.MinValue;
+            _lastFullWatchdog = DateTimeOffset.MinValue;
+            _lastChromeLaunchAt = DateTimeOffset.MinValue;
+            _lastAppLaunchAt = DateTimeOffset.MinValue;
+        }
+    }
+
+    private static void KillInteractiveAgents()
+    {
+        try
+        {
+            foreach (var proc in Process.GetProcessesByName("SafeLearnersGuard"))
+            {
+                try
+                {
+                    if (proc.Id != Environment.ProcessId && proc.SessionId != 0)
+                        proc.Kill(true); // session agent + study bar
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    private void EnforceProcessesFull(GuardState state, List<string> allowed, List<string> paymentDomains, List<string> approved, DateTimeOffset now)
+    {
+        // Full WMI pass: kills unmanaged Chrome, every other unapproved
+        // process and any copied exe whose full path is not approved.
+        var blockedKilled = WindowsPolicies.EnforceAllProcessesWmi(approved);
+        if (blockedKilled > 0 && now - _lastWatchdogLog > TimeSpan.FromSeconds(5))
+        {
+            _lastWatchdogLog = now;
+            SlLog.Write(SlConstants.GuardLogPath, $"Terminated {blockedKilled} blocked/unmanaged process(es)");
+        }
+
+        // Default-deny process kill (also keeps explorer.exe dead while ACTIVE).
+        WindowsPolicies.KillBlockedProcessesFast(approved);
+
+        // Detect and replace suspended (frozen) protected processes.
+        EnforceSuspended(approved);
+
+        // Keep SafeLearners.exe, session agent and managed Chrome alive.
+        EnsureAppsAndBrowser(state, allowed, paymentDomains, approved, now);
+    }
+
+    private void EnforceSuspended(List<string> approved)
+    {
+        try
+        {
+            foreach (var proc in Process.GetProcessesByName("SafeLearners"))
+            {
+                try
+                {
+                    if (proc.SessionId != 0 && WindowsPolicies.IsProcessSuspended(proc))
+                    {
+                        proc.Kill(true);
+                        _lastAppLaunchAt = DateTimeOffset.MinValue;
+                        SlLog.Write(SlConstants.GuardLogPath, "Suspended SafeLearners.exe terminated; relaunching");
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        foreach (var pid in WindowsPolicies.GetManagedChromeBrowserPids())
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                if (WindowsPolicies.IsProcessSuspended(proc))
+                {
+                    proc.Kill(true);
+                    _lastChromeLaunchAt = DateTimeOffset.MinValue;
+                    SlLog.Write(SlConstants.GuardLogPath, "Suspended managed Chrome terminated; relaunching");
+                }
+            }
+            catch { }
+        }
+    }
+
+    private void ApplyChromePolicy(List<string> allowed, List<string> activePaymentDomains)
+    {
+        WindowsPolicies.ApplyChromePolicy(allowed, activePaymentDomains);
+    }
+
+    private void EnsureAppsAndBrowser(GuardState state, List<string> allowed, List<string> paymentDomains, List<string> approved, DateTimeOffset now)
+    {
+        // 1. SafeLearners.exe control app (watchdog, 250ms poll, immediate relaunch).
+        if (!SessionLauncher.IsInteractiveProcessRunning("SafeLearners"))
+        {
+            if (now - _lastAppLaunchAt > TimeSpan.FromMilliseconds(500))
+            {
+                _lastAppLaunchAt = now;
+                SessionLauncher.Launch(SlConstants.ControlAppPath);
+                SlLog.Write(SlConstants.GuardLogPath, "Watchdog relaunched SafeLearners.exe");
+            }
+        }
+
+        // 2. Interactive session agent (keyboard hook + study bar + hotkey).
+        if (!SessionLauncher.IsInteractiveProcessRunning("SafeLearnersGuard"))
+        {
+            if (now - _lastAppLaunchAt > TimeSpan.FromMilliseconds(500))
+            {
+                _lastAppLaunchAt = now;
+                SessionLauncher.Launch(SlConstants.GuardPath, "--session");
+                SlLog.Write(SlConstants.GuardLogPath, "Watchdog relaunched session agent");
+            }
+        }
+
+        // 3. Managed Chrome kiosk.
+        var chromePath = _hw.ChromePath;
+        if (string.IsNullOrEmpty(chromePath) || !File.Exists(chromePath))
+        {
+            // Chrome may have been installed after the guard service started.
+            chromePath = Hardware.FindChromePath();
+            if (!string.IsNullOrEmpty(chromePath))
+            {
+                _hw.ChromePath = chromePath;
+                _hw.ChromeInstalled = true;
+                _hw.ChromeVersion = Hardware.GetChromeVersion(chromePath);
+                _chromeMissingLogged = false;
+            }
+        }
+        if (string.IsNullOrEmpty(chromePath) || !File.Exists(chromePath))
+        {
+            if (!_chromeMissingLogged)
+            {
+                _chromeMissingLogged = true;
+                SlLog.Write(SlConstants.GuardLogPath, "Google Chrome is not installed; study browser cannot start");
+            }
+            return;
+        }
+
+        var openUrlPending = !string.IsNullOrEmpty(state.OpenUrl) && state.OpenUrlId != _lastOpenedUrlId;
+        var chromeRunning = WindowsPolicies.IsChromeRunningManaged();
+
+        if (openUrlPending)
+        {
+            var url = state.OpenUrl;
+            WindowsPolicies.KillByName("chrome");
+            LaunchManagedChrome(chromePath, url);
+            _lastOpenedUrlId = state.OpenUrlId;
+            _lastLaunchUrl = url;
+            _lastChromeLaunchAt = now;
+            _lastAppLaunchAt = now;
+            SlLog.Write(SlConstants.GuardLogPath, "Admin command: opened study URL in managed Chrome");
+            return;
+        }
+
+        if (!chromeRunning)
+        {
+            // With 0 allowed sites render the local study-home.html (never a blocked loop).
+            var url = !string.IsNullOrEmpty(state.OpenUrl)
+                ? state.OpenUrl
+                : (allowed.Count > 0 ? "https://" + allowed[0] : SlConstants.StudyHomeUrl);
+            if (now - _lastChromeLaunchAt < TimeSpan.FromMilliseconds(500)) return;
+            LaunchManagedChrome(chromePath, url);
+            _lastLaunchUrl = url;
+            _lastChromeLaunchAt = now;
+            SlLog.Write(SlConstants.GuardLogPath, "Watchdog relaunched managed Chrome: " + url);
+        }
+    }
+
+    private void LaunchManagedChrome(string chromePath, string url)
+    {
+        var args = WindowsPolicies.ManagedChromeArguments(url);
+        if (!SessionLauncher.Launch(chromePath, args))
+            SlLog.Write(SlConstants.GuardLogPath, "Failed to launch managed Chrome");
+    }
+
+    private void WriteSyncStatus()
+    {
+        try
+        {
+            Directory.CreateDirectory(SlConstants.UiDir);
+            var state = _store.State;
+            var payload = new
+            {
+                online = true,
+                policy_version = state.PolicyVersion,
+                allowed_sites = state.AllowedSites,
+                approved_apps = state.ApprovedApps,
+                is_monitored = state.IsMonitored,
+                synced_at = DateTimeOffset.UtcNow.ToString("O"),
+            };
+            File.WriteAllText(Path.Combine(SlConstants.UiDir, "sync-status.json"),
+                JsonSerializer.Serialize(payload));
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(SlConstants.GuardLogPath, "sync-status write failed: " + ex.Message);
+        }
+    }
+}

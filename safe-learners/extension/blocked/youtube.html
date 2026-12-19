@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube is for educational videos only — Safe Learners</title>
+  <link rel="stylesheet" href="blocked.css" />
+</head>
+<body data-category="youtube">
+  <main class="shell">
+    <header class="top">
+      <div class="brand">
+        <div class="brand-mark">SL</div>
+        <div><strong>Safe Learners</strong><span>Protected study browser</span></div>
+      </div>
+      <span class="badge"><span class="dot"></span>School policy</span>
+    </header>
+    <section class="card">
+      <div class="shield" aria-hidden="true">!</div>
+      <p class="kicker" id="catLabel">YouTube study filter</p>
+      <h1 id="blockTitle">YouTube is for educational videos only</h1>
+      <p class="reason" id="blockReason">Safe Learners allows YouTube only for educational videos. Use the study search to look up a school subject, exam topic or lesson.</p>
+      <div class="search-box" id="studySearchBox">
+        <form id="blockSearchForm" class="search-form" autocomplete="off">
+          <input id="blockQueryInput" type="search" maxlength="180" placeholder="Search an educational topic: algebra tutorial, photosynthesis lesson..." />
+          <button type="submit">Find educational videos</button>
+        </form>
+        <div class="error" id="blockError" role="alert" hidden></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="backBtn">Back to study</button>
+        <a class="secondary" href="../youtube-study.html">YouTube Study Search</a>
+      </div>
+      <section class="sites">
+        <h2>Approved study sites</h2>
+        <div class="chips" id="siteList"></div>
+      </section>
+      <p class="foot">Safe Learners Browser Guard blocks social media, adult sites, ads and video streaming. YouTube is limited to educational content.</p>
+    </section>
+  </main>
+  <script src="../policy/policy-data.js"></script>
+  <script src="../policy/policy-engine.js"></script>
+  <script src="blocked.js"></script>
+</body>
+</html>

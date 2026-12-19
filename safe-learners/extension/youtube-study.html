@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners — YouTube Study Search</title>
+  <link rel="stylesheet" href="youtube-study.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <div class="brand-mark">SL</div>
+        <div>
+          <strong>Safe Learners</strong>
+          <span>YouTube Study Search</span>
+        </div>
+      </div>
+      <span class="badge"><span class="dot"></span>Educational videos only</span>
+    </header>
+
+    <div class="notice" id="notice" hidden></div>
+
+    <main class="card">
+      <h1>Search YouTube for school topics</h1>
+      <p class="lede">YouTube is open for learning only. Type a school subject, exam topic or lesson. Entertainment, music videos, Shorts, gaming, pranks and adult searches are blocked.</p>
+
+      <form id="searchForm" class="search-form" autocomplete="off">
+        <label class="sr-only" for="queryInput">Educational topic</label>
+        <input id="queryInput" name="q" type="search" maxlength="180" placeholder="Example: photosynthesis lesson, algebra tutorial, WAEC physics revision" />
+        <button type="submit">Search educational videos</button>
+      </form>
+      <div id="errorBox" class="error" role="alert" hidden></div>
+
+      <section class="samples">
+        <h2>Try a study search</h2>
+        <div class="chips" id="sampleChips">
+          <button type="button" class="chip" data-q="algebra tutorial">algebra tutorial</button>
+          <button type="button" class="chip" data-q="photosynthesis lesson">photosynthesis lesson</button>
+          <button type="button" class="chip" data-q="WAEC physics revision">WAEC physics revision</button>
+          <button type="button" class="chip" data-q="English grammar lesson">English grammar lesson</button>
+          <button type="button" class="chip" data-q="Python programming for beginners">Python programming for beginners</button>
+          <button type="button" class="chip" data-q="JAMB past questions">JAMB past questions</button>
+        </div>
+      </section>
+
+      <section class="policy-note">
+        <h2>What is blocked on YouTube</h2>
+        <ul>
+          <li>YouTube home feeds, Trending, Gaming, Playables and Shorts</li>
+          <li>Searches that do not name an educational subject or topic</li>
+          <li>Videos that are not educational (music videos, vlogs, pranks, gameplay, movies, adult content)</li>
+          <li>Ads, sponsored cards and Shorts shelves</li>
+        </ul>
+      </section>
+
+      <section class="approved">
+        <h2>Approved study sites</h2>
+        <div class="chips" id="siteChips"></div>
+      </section>
+    </main>
+  </div>
+  <script src="policy/policy-data.js"></script>
+  <script src="policy/policy-engine.js"></script>
+  <script src="youtube-study.js"></script>
+</body>
+</html>

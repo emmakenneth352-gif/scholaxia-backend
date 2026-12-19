@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Safe Learners extension engine tests</title>
+</head>
+<body>
+  <pre id="sl-test-results">RUNNING</pre>
+  <script src="../policy/policy-data.js"></script>
+  <script src="../policy/policy-engine.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      var E = window.SLPolicyEngine;
+      var passed = 0;
+      var failed = [];
+      var lines = [];
+
+      function check(name, condition) {
+        if (condition) {
+          passed += 1;
+          lines.push('PASS ' + name);
+        } else {
+          failed.push(name);
+          lines.push('FAIL ' + name);
+        }
+      }
+
+      function cat(url, expected) {
+        var res = E.classifyUrl(url);
+        check('url ' + url + ' -> ' + expected, res.action === (expected ? 'block' : 'allow') && res.category === (expected || null));
+      }
+
+      check('engine loaded', !!E);
+      check('policy version', E.data.policyVersion === 1);
+
+      // Domain normalisation
+      check('normalizeDomain strips scheme/www/path', E.normalizeDomain('https://www.KhanAcademy.org/math/algebra') === 'khanacademy.org');
+      check('normalizeDomain rejects spaces', E.normalizeDomain('not a domain') === '');
+      check('normalizeDomain rejects empty', E.normalizeDomain('') === '');
+      var list = E.normalizeDomainList('https://www.khanacademy.org/x\nfacebook.com\nbad_domain!!');
+      check('normalizeDomainList keeps valid', list.domains.length === 2 && list.domains[0] === 'khanacademy.org' && list.domains[1] === 'facebook.com');
+      check('normalizeDomainList reports invalid', list.invalid.length === 1);
+
+      // Category blocking
+      cat('https://www.pornhub.com/', 'adult');
+      cat('https://xnxx.com/', 'adult');
+      cat('https://www.google.com/search?q=porn', 'adult');
+      cat('https://www.google.com/search?q=algebra', null);
+      cat('https://www.facebook.com/', 'social');
+      cat('https://x.com/home', 'social');
+      cat('https://www.tiktok.com/', 'social');
+      cat('https://discord.gg/abc', 'social');
+      cat('https://doubleclick.net/ads', 'ads');
+      cat('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'ads');
+      cat('https://adservice.google.co.uk/', 'ads');
+      cat('https://www.netflix.com/', 'video');
+      cat('https://www.twitch.tv/', 'video');
+      cat('https://vimeo.com/', 'video');
+      cat('https://www.youtubekids.com/', 'video');
+      cat('https://www.khanacademy.org/', null);
+      cat('https://en.wikipedia.org/wiki/Photosynthesis', null);
+      cat('https://github.com/', null);
+      cat('https://www.youtube.com/watch?v=abc123', null);
+      cat('https://youtu.be/abc123', null);
+      cat('https://rr1---sn.googlevideo.com/videoplayback', null);
+      cat('mailto:student@example.com', null);
+      check('approved site overrides category', E.classifyUrl('https://facebook.com/', ['facebook.com']).action === 'allow');
+      check('allowedSites does not allow other social sites', E.classifyUrl('https://instagram.com/', ['facebook.com']).action === 'block');
+      check('protected youtube host helper', E.isProtectedYouTubeHost('www.youtube.com') && E.isProtectedYouTubeHost('youtu.be') && !E.isProtectedYouTubeHost('vimeo.com'));
+      check('youtube site host helper', E.isYouTubeSiteHost('www.youtube.com') && E.isYouTubeSiteHost('m.youtube.com') && E.isYouTubeSiteHost('youtu.be') && !E.isYouTubeSiteHost('facebook.com'));
+
+      // YouTube query filter
+      function q(query, expected) {
+        var res = E.classifyYouTubeQuery(query);
+        check('query "' + query + '" -> ' + (expected ? 'allow' : 'block'), res.allowed === expected);
+      }
+      q('algebra tutorial', true);
+      q('photosynthesis lesson', true);
+      q('WAEC physics revision', true);
+      q('JAMB past questions', true);
+      q('Python programming for beginners', true);
+      q('English grammar', true);
+      q('Khan Academy', true);
+      q('class 10 maths', true);
+      q('how to solve quadratic equations', true);
+      q('organic chemistry', true);
+      q('integrated science revision', true);
+      q('funny cats', false);
+      q('football highlights', false);
+      q('music video', false);
+      q('tiktok dance', false);
+      q('fortnite gameplay', false);
+      q('prank on teacher', false);
+      q('math shorts', false);
+      q('funny math teacher', false);
+      q('makeup tutorial', false);
+      q('dance tutorial', false);
+      q('porn', false);
+      q('how to tie a tie', false);
+      q('best songs 2026', false);
+      q('', false);
+
+      // YouTube video filter
+      function v(info, expected, label) {
+        var res = E.classifyYouTubeVideo(info);
+        check('video ' + (label || info.title) + ' -> ' + (expected ? 'allow' : 'block') + ' (' + res.reason + ')', res.allowed === expected);
+      }
+      v({ title: 'Photosynthesis: Crash Course Biology #8', channel: 'CrashCourse' }, true);
+      v({ title: 'Quadratic Equations - Grade 10 Mathematics', channel: 'Mr Maths Class' }, true);
+      v({ title: 'Krebs Cycle', channel: 'Amoeba Sisters' }, true);
+      v({ title: 'Introduction to Calculus', channel: 'Some Teacher' }, true);
+      v({ title: 'The French Revolution explained', channel: 'History Hub' }, true);
+      v({ title: 'Cell Structure and Function', channel: 'Bio Lessons', description: 'This biology lesson covers the cell, organelles and microscopy for high school students.' }, true);
+      v({ title: 'Official Music Video', channel: 'ArtistVEVO' }, false);
+      v({ title: 'Funny Cat Compilation', channel: 'Pet World' }, false);
+      v({ title: 'Fortnite Gameplay', channel: 'Pro Gamer' }, false);
+      v({ title: 'Math Prank on Teacher', channel: 'PrankTV' }, false);
+      v({ title: 'Random Vlog Day 4', channel: 'Daily Life' }, false);
+      v({ title: 'Makeup Tutorial For Beginners', channel: 'Beauty Tips' }, false);
+      v({ title: '', channel: '' }, false);
+
+      // YouTube path filter
+      check('path / -> study search', E.classifyYouTubePath('/').action === 'study_search');
+      check('path /shorts/abc -> block', E.classifyYouTubePath('/shorts/abc').action === 'block');
+      check('path /feed/subscriptions -> block', E.classifyYouTubePath('/feed/subscriptions').action === 'block');
+      check('path /gaming -> block', E.classifyYouTubePath('/gaming').action === 'block');
+      check('path /playables -> block', E.classifyYouTubePath('/playables').action === 'block');
+      check('path /results -> check_search', E.classifyYouTubePath('/results').action === 'check_search');
+      check('path /watch -> check_video', E.classifyYouTubePath('/watch').action === 'check_video');
+      check('path /playlist -> check_playlist', E.classifyYouTubePath('/playlist').action === 'check_playlist');
+      check('path /channel/abc -> allow', E.classifyYouTubePath('/channel/abc').action === 'allow');
+      check('search url encodes query', E.buildYouTubeSearchUrl('algebra tutorial') === 'https://www.youtube.com/results?search_query=algebra%20tutorial');
+
+      lines.push('PASS: ' + passed + ' FAIL: ' + failed.length);
+      if (failed.length) lines.push('FAILED CASES: ' + failed.join('; '));
+      document.getElementById('sl-test-results').textContent = lines.join('\n');
+      document.title = failed.length ? 'FAIL' : 'PASS';
+    })();
+  </script>
+</body>
+</html>

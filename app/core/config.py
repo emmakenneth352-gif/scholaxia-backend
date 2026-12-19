@@ -213,6 +213,22 @@ class Settings(BaseSettings):
 
     ALLOWED_ORIGINS: List[str] = ["*"]
 
+    # ── Safe Learners MVP (desktop app, guard, Chrome policy) ────────────────
+    SL_ADMIN_SETUP_KEY: str = "change-me"
+    SL_MVP_TRIAL_DAYS: int = 7
+    SL_MVP_ACCESS_TOKEN_MINUTES: int = 15
+    SL_MVP_REFRESH_DAYS: int = 30
+    SL_MVP_EXPOSE_OTP: bool = False
+    SL_MVP_MOCK_PAYMENTS: bool = False
+    SL_PAYSTACK_CALLBACK_URL: str = ""
+    SL_OTP_MAX_ATTEMPTS: int = 5
+    SL_OTP_EXPIRE_MINUTES: int = 10
+    # Safe UI preview: lets a local demo show monitoring + recording without
+    # ever signing an ACTIVE snapshot or locking Windows. Never enable in prod.
+    SL_MVP_SAFE_PREVIEW: bool = False
+    # Maximum archived frames kept per monitoring session (oldest are pruned).
+    SL_MVP_RECORDING_MAX_FRAMES: int = 900
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:

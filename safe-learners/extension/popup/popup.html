@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners Browser Guard</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="../icons/icon48.png" alt="" width="36" height="36" />
+      <div>
+        <strong>Safe Learners</strong>
+        <span>Browser Guard</span>
+      </div>
+    </div>
+    <span class="status-on"><span class="dot"></span>PROTECTED</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Browser protection is active</h2>
+      <ul class="rules">
+        <li>Social media, chat and dating sites are blocked</li>
+        <li>Pornographic and adult sites are blocked</li>
+        <li>Ads and ad networks are blocked</li>
+        <li>Video streaming and short-video sites are blocked</li>
+        <li>YouTube is limited to educational searches and videos</li>
+      </ul>
+    </section>
+
+    <section class="card stats-card">
+      <div class="total">
+        <span id="totalBlocked">0</span>
+        <small>blocked attempts</small>
+      </div>
+      <div class="breakdown">
+        <div><b id="countSocial">0</b><small>Social</small></div>
+        <div><b id="countAdult">0</b><small>Adult</small></div>
+        <div><b id="countAds">0</b><small>Ads</small></div>
+        <div><b id="countVideo">0</b><small>Video</small></div>
+        <div><b id="countYoutube">0</b><small>YouTube</small></div>
+      </div>
+    </section>
+
+    <section class="actions">
+      <button id="studySearchBtn" class="primary" type="button">YouTube Study Search</button>
+      <button id="optionsBtn" class="secondary" type="button">Approved sites and settings</button>
+    </section>
+
+    <section class="card approved-card">
+      <h3>Approved study sites</h3>
+      <div id="siteChips" class="chips"></div>
+    </section>
+  </main>
+
+  <footer>Managed by Safe Learners. Students cannot turn off these rules.</footer>
+  <script src="popup.js"></script>
+</body>
+</html>

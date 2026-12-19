@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners — Study Mode</title>
+  <style>
+    :root { --forest: #0B3D2E; --forest-dark: #072A20; --white: #FFFFFF; --mint: #8FE3B0; --soft: #E8F5EE; --amber: #FFC4AA; --line: rgba(255,255,255,.10); }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 28px 20px 48px;
+      background: radial-gradient(circle at 15% 0%, #12553f 0%, var(--forest) 50%, var(--forest-dark) 100%);
+      color: var(--white);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    .wrap { width: min(980px, 100%); margin: 0 auto; }
+    .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark { width: 42px; height: 42px; border-radius: 12px; background: var(--mint); color: var(--forest-dark); display: grid; place-items: center; font-weight: 800; font-size: 16px; letter-spacing: -.5px; }
+    .brand strong { display: block; font-size: 17px; }
+    .brand small { color: #B9DDCB; font-size: 12px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px;
+      border-radius: 999px; background: rgba(143, 227, 176, 0.14); color: var(--mint);
+      font-weight: 600; font-size: 13px; letter-spacing: .2px;
+      border: 1px solid rgba(143, 227, 176, 0.25);
+    }
+    .badge.recording {
+      background: rgba(255, 120, 90, 0.16); color: var(--amber);
+      border-color: rgba(255, 196, 170, 0.45);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px rgba(143,227,176,.18); }
+    .badge.recording .dot { background: #FF8A6B; box-shadow: 0 0 0 4px rgba(255,138,107,.22); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: .25; } 100% { opacity: 1; } }
+    .preview-ribbon {
+      display: none; margin-bottom: 16px; padding: 12px 16px; border-radius: 12px;
+      background: rgba(255, 196, 170, 0.12); border: 1px solid rgba(255, 196, 170, 0.35);
+      color: #FFD9C8; font-size: 13px; line-height: 1.5;
+    }
+    .preview-ribbon.on { display: block; }
+    .card {
+      padding: 28px 28px 24px; border-radius: 20px;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(143, 227, 176, 0.22);
+      box-shadow: 0 26px 70px rgba(0, 0, 0, 0.32);
+    }
+    h1 { margin: 6px 0 10px; font-size: clamp(24px, 3.4vw, 36px); line-height: 1.15; }
+    p { margin: 0 0 12px; color: #CDE9DA; font-size: 15.5px; line-height: 1.55; max-width: 720px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .panel { padding: 16px 18px; border-radius: 14px; background: rgba(0,0,0,.22); border: 1px solid var(--line); }
+    .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .7px; color: #9CC9B2; }
+    .site-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .site-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 10px; background: rgba(143, 227, 176, 0.09);
+      border: 1px solid rgba(143, 227, 176, 0.2); color: var(--white); text-decoration: none;
+      font-size: 14px; font-weight: 600;
+    }
+    a.site-card:hover { background: rgba(143, 227, 176, 0.17); }
+    .site-card small { color: #9CC9B2; font-weight: 500; font-size: 11.5px; }
+    .site-card .go { color: var(--mint); font-size: 12px; white-space: nowrap; }
+    .empty-sites { color: #B9DDCB; font-size: 13px; line-height: 1.5; }
+    .blocked-card {
+      padding: 12px 14px; border-radius: 10px; background: rgba(192, 57, 43, 0.16);
+      border: 1px solid rgba(255, 138, 107, 0.35); margin-bottom: 8px;
+    }
+    .blocked-card strong { display: block; font-size: 13.5px; color: #FFD9C8; margin-bottom: 2px; }
+    .blocked-card span { font-size: 12px; color: #F0B7A5; }
+    .status { margin-top: 18px; padding: 16px 18px; border-radius: 14px; background: rgba(0,0,0,.22); border: 1px solid var(--line); font-size: 13.5px; color: #CDE9DA; }
+    .status strong { color: var(--white); }
+    .status .row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+    .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mint); animation: pulse 1.6s infinite; margin-right: 6px; }
+    button {
+      margin-top: 18px; padding: 12px 24px; border-radius: 12px; border: 0; cursor: pointer;
+      background: var(--mint); color: #06261C; font-weight: 700; font-size: 14px;
+    }
+    .hint { margin-top: 16px; font-size: 12.5px; color: #9CC9B2; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="brand">
+        <div class="brand-mark">SL</div>
+        <div>
+          <strong>Safe Learners</strong>
+          <small id="hostLabel">Protected study browser</small>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="badge" id="studyBadge"><span class="dot"></span> Safe Learners Study Mode</span>
+        <span class="badge recording hidden" id="recordBadge"><span class="dot"></span> Monitored Study Session Active</span>
+      </div>
+    </div>
+
+    <div class="preview-ribbon" id="previewRibbon">
+      <b>Safe UI Preview Mode</b> — this page shows how the study browser looks. Windows is NOT locked, Chrome policies are NOT changed, and monitoring frames are archived only for this demo.
+    </div>
+
+    <main class="card">
+      <h1 id="headline">Study Mode Active — Waiting for Admin Approved Sites</h1>
+      <p id="lede">Your school admin has not added any study websites yet. This page checks your sync status automatically. When an admin adds allowed sites, they appear here without restarting.</p>
+
+      <div class="grid">
+        <section class="panel">
+          <h2>Approved study sites</h2>
+          <ul class="site-list" id="siteList"></ul>
+          <div class="empty-sites" id="emptySites">No approved sites yet. Ask your school admin to add study domains in the Safe Learners Admin Dashboard.</div>
+        </section>
+        <section class="panel">
+          <h2>Blocked sites (example cards)</h2>
+          <div id="blockedList"></div>
+        </section>
+      </div>
+
+      <div class="status">
+        <div class="row"><span><span class="pulse"></span>Sync status</span><strong id="syncState">Connected</strong></div>
+        <div class="row"><span>Policy version</span><strong id="policyVersion">—</strong></div>
+        <div class="row"><span>Allowed sites</span><strong id="siteCount">0 sites</strong></div>
+        <div class="row"><span>Monitoring</span><strong id="monitorState">Off</strong></div>
+        <div class="row"><span>Last sync</span><strong id="lastSync">Just now</strong></div>
+      </div>
+      <button type="button" onclick="location.reload()">Check again</button>
+      <p class="hint">Need help? Ask your teacher or school admin to add allowed study sites in the Safe Learners Admin Dashboard.</p>
+    </main>
+  </div>
+  <script>
+    (function () {
+      var started = Date.now();
+      function tick() {
+        var seconds = Math.max(1, Math.round((Date.now() - started) / 1000));
+        var el = document.getElementById('lastSync');
+        if (el) el.textContent = seconds + 's ago';
+      }
+      setInterval(tick, 1000);
+
+      var blockedDefault = [
+        { domain: 'tiktok.com', category: 'Social media & short videos' },
+        { domain: 'discord.com', category: 'Chat & gaming communities' },
+        { domain: 'roblox.com', category: 'Games' },
+        { domain: 'netflix.com', category: 'Entertainment streaming' }
+      ];
+
+      function renderBlocked(list) {
+        var box = document.getElementById('blockedList');
+        var items = (list && list.length) ? list : blockedDefault;
+        box.innerHTML = '';
+        items.forEach(function (b) {
+          var card = document.createElement('div');
+          card.className = 'blocked-card';
+          var strong = document.createElement('strong');
+          strong.textContent = 'Blocked: ' + (b.domain || '');
+          var span = document.createElement('span');
+          span.textContent = (b.category || 'Not on the approved study list') + ' — blocked by school policy';
+          card.appendChild(strong);
+          card.appendChild(span);
+          box.appendChild(card);
+        });
+      }
+
+      function renderSites(sites) {
+        sites = sites || [];
+        var list = document.getElementById('siteList');
+        var empty = document.getElementById('emptySites');
+        list.innerHTML = '';
+        if (!sites.length) {
+          empty.classList.remove('hidden');
+        } else {
+          empty.classList.add('hidden');
+        }
+        sites.forEach(function (raw) {
+          var domain = String(raw || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+          if (!domain) return;
+          var li = document.createElement('li');
+          var a = document.createElement('a');
+          a.className = 'site-card';
+          a.href = 'https://' + domain;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          var left = document.createElement('span');
+          left.textContent = domain;
+          var right = document.createElement('span');
+          right.className = 'go';
+          right.textContent = 'Open \u2197';
+          a.appendChild(left);
+          a.appendChild(right);
+          li.appendChild(a);
+          list.appendChild(li);
+        });
+      }
+
+      function apply(data) {
+        if (!data) return;
+        var sites = data.allowed_sites || [];
+        var monitored = !!data.is_monitored;
+        var preview = !!data.preview_mode || (data.mode === 'safe_preview');
+
+        document.getElementById('syncState').textContent = data.online === false ? 'Offline — showing cached policy' : 'Connected';
+        document.getElementById('policyVersion').textContent = data.policy_version || '—';
+        document.getElementById('siteCount').textContent = sites.length + ' sites';
+        document.getElementById('monitorState').textContent = monitored ? 'Recording ON' : 'Off';
+
+        if (preview) {
+          document.getElementById('previewRibbon').classList.add('on');
+          document.getElementById('hostLabel').textContent = (data.hostname || 'Demo PC') + ' · ' + (data.device_status || 'SAFE PREVIEW');
+        }
+
+        // Recording badge is non-dismissible while monitoring is ON.
+        var recBadge = document.getElementById('recordBadge');
+        if (monitored) recBadge.classList.remove('hidden');
+        else recBadge.classList.add('hidden');
+
+        var headline = document.getElementById('headline');
+        var lede = document.getElementById('lede');
+        if (sites.length) {
+          headline.textContent = 'Study Mode Active — ' + sites.length + ' approved site' + (sites.length === 1 ? '' : 's');
+          lede.textContent = 'Only the approved study websites below are open for this session. Other websites are blocked by your school policy.';
+        } else {
+          headline.textContent = 'Study Mode Active — Waiting for Admin Approved Sites';
+          lede.textContent = 'Your school admin has not added any study websites yet. This page checks your sync status automatically. When an admin adds allowed sites, they appear here without restarting.';
+        }
+        renderSites(sites);
+        renderBlocked(data.blocked_examples);
+      }
+
+      renderBlocked(blockedDefault);
+      renderSites([]);
+
+      if (window.SL_PREVIEW) {
+        apply(window.SL_PREVIEW);
+        // Refresh preview data every 2 seconds so monitoring badge changes live.
+        setInterval(function () {
+          var id = window.SL_PREVIEW && window.SL_PREVIEW.device_id;
+          fetch(location.pathname + (id ? ('?device_id=' + encodeURIComponent(id)) : ''), { cache: 'no-store' })
+            .then(function (r) { return r.text(); })
+            .then(function (html) {
+              var m = html.match(/window\.SL_PREVIEW = (\{[\s\S]*?\});<\/script>/);
+              if (m) { window.SL_PREVIEW = JSON.parse(m[1]); apply(window.SL_PREVIEW); }
+            })
+            .catch(function () {});
+        }, 2000);
+      } else {
+        fetch('file:///C:/ProgramData/SafeLearners/ui/sync-status.json')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data) return;
+            data.online = data.online !== false;
+            apply(data);
+          })
+          .catch(function () {});
+        // The guard reloads the page itself when the allowlist changes.
+        setInterval(function () { location.reload(); }, 30000);
+      }
+    })();
+  </script>
+</body>
+</html>

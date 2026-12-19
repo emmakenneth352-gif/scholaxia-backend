@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners — Admin Control Dashboard</title>
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="mvp.css" />
+</head>
+<body>
+  <!-- Login -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-frame">
+      <section class="login-hero" aria-label="Safe Learners">
+        <div class="hero-brand">
+          <img src="assets/logo.svg" alt="" class="hero-mini-logo" />
+          <span>Safe Learners</span>
+        </div>
+
+        <div class="hero-copy">
+          <img src="assets/logo.svg" alt="Safe Learners shield" class="hero-logo" />
+          <h1>Safe Learners</h1>
+          <p class="hero-tagline">Study Safe. Learn Better.</p>
+          <span class="hero-rule" aria-hidden="true"></span>
+
+          <ul class="hero-features">
+            <li>
+              <span class="feat-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+              </span>
+              <div><b>Zero-Trust</b><span>Hardware Binding</span></div>
+            </li>
+            <li>
+              <span class="feat-icon chrome" aria-hidden="true"><i></i></span>
+              <div><b>Chrome Enterprise</b><span>Policy Engine</span></div>
+            </li>
+            <li>
+              <span class="feat-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/><circle cx="12" cy="15.2" r="1.3" fill="currentColor" stroke="none"/></svg>
+              </span>
+              <div><b>Admin-Controlled</b><span>Study Mode</span></div>
+            </li>
+          </ul>
+        </div>
+
+        <img src="assets/student.webp" alt="" class="hero-student" />
+        <svg class="hero-wave" viewBox="0 0 800 190" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="heroWaveGradient" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#0C5C3E"/>
+              <stop offset="0.62" stop-color="#1FA766"/>
+              <stop offset="1" stop-color="#F5C443"/>
+            </linearGradient>
+          </defs>
+          <path d="M0,100 C170,40 330,165 520,96 C650,50 735,74 800,38 L800,190 L0,190 Z" fill="url(#heroWaveGradient)"/>
+        </svg>
+        <div class="hero-foot">
+          <span class="hero-foot-icon" aria-hidden="true">🎓</span>
+          <span>A Safe Learning Environment<br />for a Brighter Future.</span>
+        </div>
+      </section>
+
+      <section class="login-panel">
+        <span class="secure-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+          Secure &amp; Encrypted
+        </span>
+
+        <h2>Welcome <em>Back!</em></h2>
+        <p class="login-copy">Sign in to continue to your Safe Learners admin control dashboard.</p>
+
+        <form id="loginForm" autocomplete="off">
+          <label class="input-wrap" for="loginEmail">
+            <span class="input-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
+            </span>
+            <input id="loginEmail" type="email" required placeholder="youremail@example.com" autocomplete="username" />
+          </label>
+
+          <label class="input-wrap" for="loginPassword">
+            <span class="input-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/><circle cx="12" cy="15.2" r="1.3" fill="currentColor" stroke="none"/></svg>
+            </span>
+            <input id="loginPassword" type="password" required placeholder="Enter your password" autocomplete="current-password" />
+            <button type="button" class="eye-btn" id="togglePassword" aria-label="Show password" title="Show password">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg>
+            </button>
+          </label>
+
+          <div class="login-row">
+            <label class="check-label"><input type="checkbox" id="rememberMe" /><span>Remember me</span></label>
+            <span class="login-note">Admin access only</span>
+          </div>
+
+          <button type="submit" class="btn-signin" id="loginBtn">
+            <span class="signin-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg>
+            </span>
+            <span class="signin-text">Sign In</span>
+          </button>
+          <div id="loginMsg" class="msg" role="alert"></div>
+        </form>
+
+        <div class="login-hint">
+          <span class="login-hint-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/></svg>
+          </span>
+          <div>
+            <b>Your admin session is protected</b>
+            <span>Only school administrators can open this control panel. Students and parents use the SafeLearners desktop app.</span>
+          </div>
+        </div>
+
+        <p class="login-foot">Backend: <code>/api</code> &middot; <a href="/safe-learners-admin/">Classic dashboard</a></p>
+      </section>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div id="appShell" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="assets/logo.svg" alt="" class="sidebar-logo" />
+        <div>
+          <strong>Safe Learners</strong>
+          <span>Study Safe. Learn Better.</span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Admin sections">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-5.5h4V20h5V9.5"/></svg></span>
+          <span class="nav-text">Overview</span>
+        </button>
+        <button class="nav-item" data-view="devices">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+          <span class="nav-text">Devices &amp; Activation</span>
+        </button>
+        <button class="nav-item" data-view="allowlist">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.5 4.2 5.5 4.2 9s-1.5 6.5-4.2 9c-2.7-2.5-4.2-5.5-4.2-9S9.3 5.5 12 3z"/></svg></span>
+          <span class="nav-text">Approved Sites &amp; Apps</span>
+        </button>
+        <button class="nav-item" data-view="policy">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <span class="nav-text">Browser Policy</span>
+        </button>
+        <button class="nav-item" data-view="subscriptions">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l4.5 3L12 5l4.5 6L21 8l-1.6 10H4.6L3 8z"/></svg></span>
+          <span class="nav-text">Subscriptions &amp; Plans</span>
+        </button>
+        <button class="nav-item" data-view="monitoring">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg></span>
+          <span class="nav-text">Monitoring &amp; Tamper Feed</span>
+        </button>
+        <button class="nav-item" data-view="recordings">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z" fill="currentColor" stroke="none"/></svg></span>
+          <span class="nav-text">Recordings &amp; Replay</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-promo">
+        <span class="promo-icon" aria-hidden="true">🎓</span>
+        <strong>Safe Learning</strong>
+        <span>For a Brighter Future.</span>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="admin-chip">
+          <span class="avatar" id="adminAvatar">A</span>
+          <div><strong id="adminName">Admin</strong><small id="adminEmail"></small></div>
+        </div>
+        <button class="btn ghost-light small wide" id="logoutBtn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5a1 1 0 00-1 1v14a1 1 0 001 1h5"/><path d="M15 8l4 4-4 4M19 12H9"/></svg>
+          Sign Out
+        </button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h2 id="pageTitle">Welcome Back, Admin! 🎓</h2>
+          <p id="pageSub" class="sub">Your Safe Learners control center is ready.</p>
+        </div>
+        <div class="top-actions">
+          <span class="pill account-pill"><span class="check-circle" aria-hidden="true">✓</span> Active Account</span>
+          <span class="pill" id="syncPill"><span class="dot"></span> Live</span>
+          <button class="btn secondary refresh-btn" id="refreshBtn" title="Refresh data">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            <span>Refresh</span>
+          </button>
+          <span class="avatar top-avatar" id="topAvatar" aria-hidden="true">A</span>
+        </div>
+      </header>
+      <main class="view" id="view"><div class="loading">Loading…</div></main>
+    </div>
+  </div>
+
+  <!-- Modal + toast -->
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3 id="modalTitle"></h3><button class="icon-close" id="modalClose" aria-label="Close">✕</button></div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="mvp.js"></script>
+</body>
+</html>

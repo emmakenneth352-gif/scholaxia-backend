@@ -1,0 +1,76 @@
+{
+  "manifest_version": 3,
+  "name": "Safe Learners Browser Guard",
+  "short_name": "Safe Learners",
+  "version": "1.0.0",
+  "description": "School study browser policy: blocks social media, adult sites, ads and video streaming. YouTube is limited to educational searches and videos.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4Akk8JoOe9q8dufXEQJspRxb7BMXpAxiJPV7wbF9g++rxiwy7VhsiVLV5arGlV/pvY6q5AyEW02/pgEFjlXxXuI0ZU/NIr2coNQFOGzu+/9G4vcU9vMN9xaX+Sd0Wxokbc1qqWoP51F8gFDYfSccrEgP9BeWuSPMl3DHadi1ox/BKEHWzoJliPcXWLt9qazxd6r1b+2JhpfWZ8vsIGgANXa53gUib/Rilfbs+k/sZoyFdj57Lfd7YgQgu9CsbSq9f565zRranEkNjdv9HEC9gGK4fHpISflb7q17vWNKSWNoJcQillvw983REnBW9SgFB7qoiKM2Du+xq4OPoYLXJwIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Safe Learners Browser Guard",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "permissions": [
+    "declarativeNetRequest",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://youtube.com/*",
+        "https://*.youtube.com/*"
+      ],
+      "js": [
+        "policy/policy-data.js",
+        "policy/policy-engine.js",
+        "content/youtube-guard.js"
+      ],
+      "css": [
+        "content/youtube-clean.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "adult", "enabled": true, "path": "rules/adult.json" },
+      { "id": "social", "enabled": true, "path": "rules/social.json" },
+      { "id": "ads", "enabled": true, "path": "rules/ads.json" },
+      { "id": "video", "enabled": true, "path": "rules/video.json" },
+      { "id": "youtube", "enabled": true, "path": "rules/youtube.json" }
+    ]
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked/*",
+        "youtube-study.html",
+        "youtube-study.css",
+        "youtube-study.js",
+        "policy/*"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

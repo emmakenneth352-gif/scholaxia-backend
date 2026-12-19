@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safe Learners Browser Guard — Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="" width="40" height="40" />
+        <div>
+          <strong>Safe Learners Browser Guard</strong>
+          <span>Approved study sites and settings</span>
+        </div>
+      </div>
+      <span class="badge"><span class="dot"></span>Rules locked on</span>
+    </header>
+
+    <main class="card">
+      <section>
+        <h1>Approved study sites</h1>
+        <p class="lede">These domains are the school-approved sites shown in the extension, on blocked pages and in the study search. An approved domain also overrides a category block if an admin explicitly allows it. Enter one domain per line, for example <code>khanacademy.org</code>.</p>
+        <textarea id="allowedSites" rows="10" spellcheck="false" placeholder="khanacademy.org&#10;wikipedia.org"></textarea>
+        <div class="row">
+          <button id="saveBtn" class="primary" type="button">Save and apply</button>
+          <button id="resetSitesBtn" class="secondary" type="button">Restore default sites</button>
+          <button id="resetStatsBtn" class="secondary" type="button">Clear blocked counters</button>
+        </div>
+        <div id="statusBox" class="status" role="status" hidden></div>
+      </section>
+
+      <section class="policy">
+        <h2>Rules that stay on</h2>
+        <ul>
+          <li><b>Adult content:</b> pornographic websites and explicit searches are blocked.</li>
+          <li><b>Social media:</b> social networks, chat apps and dating sites are blocked.</li>
+          <li><b>Ads:</b> ad networks, ad scripts and pop-ups are blocked.</li>
+          <li><b>Video:</b> video streaming and short-video sites are blocked.</li>
+          <li><b>YouTube:</b> only educational searches, channels and videos are allowed. Home feeds, Trending, Gaming, Playables, Shorts and YouTube Music are blocked. Ads and Shorts shelves are hidden.</li>
+        </ul>
+        <p class="hint">Students cannot turn these rules off from this page.</p>
+      </section>
+
+      <section class="stats">
+        <h2>Blocked since install</h2>
+        <div id="statsBox" class="stats-grid"></div>
+      </section>
+    </main>
+  </div>
+  <script src="policy/policy-data.js"></script>
+  <script src="policy/policy-engine.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

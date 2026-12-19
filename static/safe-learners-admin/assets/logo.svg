@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Safe Learners shield">
+  <defs>
+    <linearGradient id="slGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFE08A"/>
+      <stop offset="0.55" stop-color="#F5C443"/>
+      <stop offset="1" stop-color="#C8921A"/>
+    </linearGradient>
+    <linearGradient id="slGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0F5A40"/>
+      <stop offset="1" stop-color="#062A1F"/>
+    </linearGradient>
+  </defs>
+  <!-- laurel -->
+  <g fill="url(#slGold)">
+    <path d="M31 88 C18 73 16 53 27 37 C31 33 34 38 31 43 C24 55 25 70 36 82 Z"/>
+    <path d="M97 88 C110 73 112 53 101 37 C97 33 94 38 97 43 C104 55 103 70 92 82 Z"/>
+    <ellipse cx="21" cy="47" rx="7" ry="3.2" transform="rotate(-38 21 47)"/>
+    <ellipse cx="19" cy="62" rx="7" ry="3.2" transform="rotate(-14 19 62)"/>
+    <ellipse cx="24" cy="76" rx="7" ry="3.2" transform="rotate(12 24 76)"/>
+    <ellipse cx="33" cy="86" rx="6" ry="3" transform="rotate(34 33 86)"/>
+    <ellipse cx="107" cy="47" rx="7" ry="3.2" transform="rotate(38 107 47)"/>
+    <ellipse cx="109" cy="62" rx="7" ry="3.2" transform="rotate(14 109 62)"/>
+    <ellipse cx="104" cy="76" rx="7" ry="3.2" transform="rotate(-12 104 76)"/>
+    <ellipse cx="95" cy="86" rx="6" ry="3" transform="rotate(-34 95 86)"/>
+  </g>
+  <!-- shield -->
+  <path d="M64 9 L108 24 V61 C108 88 90 107 64 118 C38 107 20 88 20 61 V24 Z" fill="url(#slGreen)" stroke="url(#slGold)" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M64 19 L99 31 V60 C99 81 85 96 64 105 C43 96 29 81 29 60 V31 Z" fill="none" stroke="#8FE3B0" stroke-width="1.8" opacity="0.45"/>
+  <!-- star -->
+  <path d="M64 27 L68.2 37.2 L79 38.5 L71 45.8 L73.3 56.5 L64 51.1 L54.7 56.5 L57 45.8 L49 38.5 L59.8 37.2 Z" fill="url(#slGold)"/>
+  <!-- open book -->
+  <path d="M64 62 C56 56 44 55 35 58 V89 C44 86 56 87 64 93 Z" fill="#FFFFFF"/>
+  <path d="M64 62 C72 56 84 55 93 58 V89 C84 86 72 87 64 93 Z" fill="#EEF9F3"/>
+  <path d="M64 62 V93" stroke="#0B3D2E" stroke-width="2.6" stroke-linecap="round"/>
+  <g stroke="#B9DDCB" stroke-width="2" stroke-linecap="round" fill="none">
+    <path d="M42 68 C47 67 52 67 57 69"/>
+    <path d="M42 75 C47 74 52 74 57 76"/>
+    <path d="M42 82 C47 81 52 81 57 83"/>
+    <path d="M86 68 C81 67 76 67 71 69"/>
+    <path d="M86 75 C81 74 76 74 71 76"/>
+    <path d="M86 82 C81 81 76 81 71 83"/>
+  </g>
+</svg>
