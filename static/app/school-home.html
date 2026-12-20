@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>School Portal — Scholaxia</title>
+<link rel="icon" type="image/png" href="media/logo-main.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --navy:#0b1a3d; --navy2:#10234e; --navy3:#071430;
+  --gold:#f5c84c; --gold2:#e2ac2e;
+  --ink:#122040; --mut:#5b6785; --line:#e3e8f2; --bg:#f5f7fc;
+  --card:#ffffff; --white:#ffffff;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:'Outfit',system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.55;overflow-x:hidden}
+a{text-decoration:none;color:inherit}
+img{max-width:100%;display:block}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+.kicker{font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--gold2);display:inline-flex;align-items:center;gap:10px}
+.kicker:after{content:"";width:34px;height:1.5px;background:var(--gold2);display:inline-block}
+.serif{font-family:'Playfair Display',Georgia,serif}
+
+/* ── TOP BAR ── */
+.topstrip{background:var(--navy3);color:#d7e0f5;font-size:12.5px}
+.topstrip .wrap{display:flex;align-items:center;gap:22px;min-height:40px;flex-wrap:wrap;padding-top:5px;padding-bottom:5px}
+.topstrip .meta{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.topstrip .meta .ic{color:var(--gold)}
+.topstrip .socials{margin-left:auto;display:flex;align-items:center;gap:8px}
+.topstrip .socials a{width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.12);display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#fff}
+.topstrip .pill{background:var(--gold);color:#0b1a3d;font-weight:800;font-size:12.5px;padding:7px 16px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;transition:filter .15s}
+.topstrip .pill:hover{filter:brightness(1.06)}
+@media(max-width:760px){.topstrip .meta.hide-sm{display:none}.topstrip .wrap{gap:12px}}
+
+/* ── HEADER ── */
+.site-head{background:var(--navy);color:#fff;border-bottom:1px solid rgba(255,255,255,.08);position:sticky;top:0;z-index:60}
+.site-head .wrap{display:flex;align-items:center;gap:24px;min-height:74px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand .mark{width:46px;height:46px;border-radius:12px;background:rgba(245,200,76,.14);display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden}
+.brand .mark img{width:100%;height:100%;object-fit:cover;border-radius:12px}
+.brand .mark svg{width:34px;height:34px}
+.brand .btxt{min-width:0}
+.brand .bname{font-size:17px;font-weight:900;letter-spacing:.02em;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px}
+.brand .btag{font-size:11px;color:#b9c6e4;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px}
+.nav{display:flex;align-items:center;gap:4px;margin-left:auto}
+.nav a{font-size:13.5px;font-weight:600;color:#d5def2;padding:9px 12px;border-radius:8px;position:relative;white-space:nowrap}
+.nav a:hover{color:#fff}
+.nav a.on{color:#fff}
+.nav a.on:after{content:"";position:absolute;left:12px;right:12px;bottom:2px;height:2px;background:var(--gold);border-radius:2px}
+.head-login{background:var(--gold);color:#0b1a3d;font-weight:800;font-size:13.5px;padding:10px 20px;border-radius:999px;white-space:nowrap;transition:filter .15s;flex:none}
+.head-login:hover{filter:brightness(1.06)}
+.head-login[aria-disabled="true"]{opacity:.55;pointer-events:none}
+@media(max-width:1080px){.nav{display:none}.head-login{margin-left:auto}}
+@media(max-width:520px){.brand .btag{display:none}.brand .bname{font-size:15px;max-width:170px}}
+
+/* ── HERO ── */
+.hero{position:relative;background:var(--navy);color:#fff;overflow:hidden}
+.hero:before{content:"";position:absolute;inset:0;background:
+  linear-gradient(90deg,rgba(7,20,48,.97) 0%,rgba(7,20,48,.9) 42%,rgba(7,20,48,.45) 72%,rgba(7,20,48,.3) 100%),
+  url("media/banner-2.png") center right/cover no-repeat;
+  opacity:1}
+@media(max-width:860px){.hero:before{background:linear-gradient(180deg,rgba(7,20,48,.93),rgba(7,20,48,.82)),url("media/banner-2.png") center/cover no-repeat}}
+.hero .wrap{position:relative;padding-top:66px;padding-bottom:96px}
+.hero-kicker{font-size:12.5px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:14px}
+.hero h1{font-family:'Playfair Display',Georgia,serif;font-size:clamp(34px,5.2vw,60px);line-height:1.06;font-weight:800;max-width:640px;letter-spacing:-.01em}
+.hero h1 .accent{color:var(--gold);display:inline-block;border-bottom:3px solid var(--gold);padding-bottom:2px}
+.hero-lead{margin-top:20px;max-width:500px;color:#d3ddf2;font-size:16px;line-height:1.65}
+.hero-actions{margin-top:30px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.btn-gold{background:var(--gold);color:#0b1a3d;font-weight:800;font-size:14.5px;padding:14px 26px;border-radius:999px;display:inline-flex;align-items:center;gap:9px;box-shadow:0 10px 24px rgba(245,200,76,.24);transition:transform .15s,filter .15s}
+.btn-gold:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.btn-ghost{background:rgba(255,255,255,.07);color:#fff;font-weight:700;font-size:14.5px;padding:13px 24px;border-radius:999px;border:1.5px solid rgba(255,255,255,.34);display:inline-flex;align-items:center;gap:9px;transition:background .15s}
+.btn-ghost:hover{background:rgba(255,255,255,.14)}
+.btn-ghost .play{width:24px;height:24px;border-radius:50%;background:#fff;color:var(--navy);display:inline-flex;align-items:center;justify-content:center;font-size:10px}
+.hero-badge{position:absolute;right:24px;top:110px;background:linear-gradient(135deg,#1d46b8,#2e63e6);border:2px solid rgba(255,255,255,.22);border-radius:18px;padding:14px 20px;display:flex;align-items:center;gap:12px;box-shadow:0 18px 40px rgba(0,0,0,.32);max-width:250px}
+.hero-badge .bi{width:42px;height:42px;border-radius:12px;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center;font-size:21px;flex:none}
+.hero-badge b{display:block;font-size:20px;font-weight:900;line-height:1.05}
+.hero-badge span{font-size:11.5px;color:#d6e2ff}
+@media(max-width:900px){.hero-badge{display:none}}
+.hero-login-note{margin-top:12px;font-size:12.5px;color:#aebde0}
+
+/* ── HIGHLIGHT STRIP ── */
+.strip{position:relative;z-index:5;margin-top:-44px}
+.strip .inner{background:linear-gradient(135deg,var(--navy2),#0a1b40);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px 26px;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;box-shadow:0 24px 50px rgba(7,20,48,.28);color:#fff}
+.strip .item{display:flex;align-items:center;gap:13px;position:relative}
+.strip .item + .item:before{content:"";position:absolute;left:-10px;top:8%;bottom:8%;width:1px;background:rgba(255,255,255,.12)}
+.strip .ic{font-size:24px;color:var(--gold);flex:none}
+.strip b{display:block;font-size:14.5px;font-weight:800;line-height:1.2}
+.strip span{font-size:12px;color:#aebde0}
+@media(max-width:900px){.strip .inner{grid-template-columns:1fr 1fr;gap:16px}.strip .item + .item:before{display:none}}
+@media(max-width:520px){.strip .inner{grid-template-columns:1fr;padding:18px 20px}.strip{margin-top:-30px}}
+
+/* ── SECTION BASICS ── */
+.section{padding:72px 0}
+.section-head{margin-bottom:34px}
+.section-head h2{font-family:'Playfair Display',Georgia,serif;font-size:clamp(26px,3.4vw,38px);line-height:1.15;color:var(--navy);margin-top:10px;font-weight:800}
+.section-head p{color:var(--mut);margin-top:10px;max-width:620px;font-size:15px;line-height:1.65}
+
+/* ── ABOUT ── */
+.about-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:46px;align-items:center}
+.about-media{position:relative}
+.about-media .photo{border-radius:22px;overflow:hidden;box-shadow:0 22px 50px rgba(11,26,61,.16);background:linear-gradient(135deg,#dfe8fb,#c9d8f5);aspect-ratio:4/3}
+.about-media .photo img{width:100%;height:100%;object-fit:cover}
+.about-badge{position:absolute;right:-16px;bottom:-18px;background:var(--navy);color:#fff;border-radius:18px;padding:16px 20px;text-align:center;box-shadow:0 16px 34px rgba(11,26,61,.32);border:2px solid rgba(245,200,76,.55);min-width:120px}
+.about-badge b{display:block;font-size:22px;color:var(--gold);font-family:'Playfair Display',Georgia,serif;line-height:1}
+.about-badge span{font-size:11px;color:#c7d3ec;display:block;margin-top:4px;line-height:1.3}
+.about-copy p{color:var(--mut);margin-top:14px;line-height:1.72;font-size:15px}
+.about-copy .btn-gold{margin-top:24px;color:#0b1a3d}
+.about-points{display:grid;gap:16px;border-left:1px solid var(--line);padding-left:26px}
+.apoint{display:flex;gap:13px;align-items:flex-start}
+.apoint .ic{width:38px;height:38px;border-radius:11px;background:#eef3fd;color:var(--navy);display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
+.apoint b{display:block;font-size:14.5px;color:var(--navy);font-weight:800}
+.apoint span{font-size:12.8px;color:var(--mut)}
+@media(max-width:960px){.about-grid{grid-template-columns:1fr;gap:42px}.about-points{border-left:none;padding-left:0;grid-template-columns:1fr 1fr}.about-badge{right:10px;bottom:-14px}}
+@media(max-width:560px){.about-points{grid-template-columns:1fr}}
+
+/* ── PROGRAMMES ── */
+.prog{background:linear-gradient(160deg,var(--navy) 0%,#0a1b42 60%,var(--navy3) 100%);color:#fff}
+.prog .section-head h2{color:#fff}
+.prog .section-head p{color:#b8c5e3}
+.prog .kicker{color:var(--gold)}
+.prog .kicker:after{background:var(--gold)}
+.prog-layout{display:grid;grid-template-columns:.85fr 2fr;gap:36px;align-items:start}
+.prog-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.pcard{position:relative;border-radius:18px;overflow:hidden;min-height:220px;background:#10234e;border:1px solid rgba(255,255,255,.1);display:flex;align-items:flex-end;transition:transform .18s}
+.pcard:hover{transform:translateY(-4px)}
+.pcard img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.62}
+.pcard:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,20,48,.08) 10%,rgba(7,20,48,.9) 100%)}
+.pcard .plabel{position:relative;z-index:2;width:100%;padding:16px 14px;text-align:center}
+.pcard .plabel .pic{font-size:25px;display:block;margin-bottom:6px;color:var(--gold)}
+.pcard .plabel b{font-size:14.5px;font-weight:800;display:block}
+@media(max-width:1040px){.prog-layout{grid-template-columns:1fr}.prog-cards{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.prog-cards{grid-template-columns:1fr}}
+
+/* ── ADMISSIONS ── */
+.adm-grid{display:grid;grid-template-columns:1fr 1.15fr;gap:40px;align-items:center}
+.adm-media{position:relative;border-radius:22px;overflow:hidden;box-shadow:0 22px 50px rgba(11,26,61,.14);aspect-ratio:16/10;background:#dfe8fb}
+.adm-media img{width:100%;height:100%;object-fit:cover}
+.adm-cta-badge{position:absolute;right:16px;bottom:16px;background:var(--gold);color:#0b1a3d;border-radius:50%;width:96px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-weight:900;font-size:13px;line-height:1.15;box-shadow:0 14px 30px rgba(11,26,61,.3);transform:rotate(-6deg)}
+.adm-copy p{color:var(--mut);margin-top:12px;line-height:1.7}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}
+.step{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 14px;text-align:center;box-shadow:0 4px 16px rgba(11,26,61,.04)}
+.step .sn{width:42px;height:42px;border-radius:50%;background:#0b1a3d;color:var(--gold);display:flex;align-items:center;justify-content:center;font-weight:800;margin:0 auto 9px;font-size:16px}
+.step b{font-size:13.5px;color:var(--navy);display:block}
+.step span{font-size:11.5px;color:var(--mut)}
+@media(max-width:900px){.adm-grid{grid-template-columns:1fr;gap:30px}}
+@media(max-width:560px){.steps{grid-template-columns:1fr}}
+
+/* ── CAMPUS LIFE ── */
+.campus{background:linear-gradient(160deg,var(--navy2) 0%,var(--navy3) 100%);color:#fff}
+.campus .section-head h2{color:#fff}
+.campus .section-head p{color:#b8c5e3}
+.campus-grid{display:grid;grid-template-columns:1.05fr 2.2fr;gap:32px;align-items:start}
+.campus-photos{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.cphoto{border-radius:16px;overflow:hidden;aspect-ratio:3/3.7;background:#10234e;border:1px solid rgba(255,255,255,.1)}
+.cphoto img{width:100%;height:100%;object-fit:cover;transition:transform .3s}
+.cphoto:hover img{transform:scale(1.04)}
+@media(max-width:1040px){.campus-grid{grid-template-columns:1fr}.campus-photos{grid-template-columns:1fr 1fr}}
+@media(max-width:460px){.campus-photos{grid-template-columns:1fr}}
+
+/* ── NEWS ── */
+.news-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.ncard{background:#fff;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 6px 20px rgba(11,26,61,.05);display:flex;flex-direction:column;transition:transform .18s,box-shadow .18s}
+.ncard:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(11,26,61,.1)}
+.ncard .nimg{aspect-ratio:16/9;overflow:hidden;background:#dfe8fb}
+.ncard .nimg img{width:100%;height:100%;object-fit:cover}
+.ncard .nbody{padding:16px 17px 18px}
+.ndate{display:inline-block;background:var(--navy);color:var(--gold);font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;margin-bottom:9px}
+.ncard h3{font-size:16px;color:var(--navy);line-height:1.3;font-weight:800}
+.ncard p{font-size:13px;color:var(--mut);margin-top:7px;line-height:1.55}
+@media(max-width:900px){.news-grid{grid-template-columns:1fr}}
+
+/* ── CTA BAND ── */
+.ctaband{background:linear-gradient(120deg,#0b1a3d,#1a3d8f);color:#fff;border-radius:24px;padding:40px 38px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;box-shadow:0 24px 50px rgba(11,26,61,.22)}
+.ctaband h2{font-family:'Playfair Display',Georgia,serif;font-size:clamp(24px,3vw,32px);line-height:1.2}
+.ctaband p{color:#c6d3ef;margin-top:8px;max-width:520px;font-size:14px}
+.ctaband .actions{display:flex;gap:12px;flex-wrap:wrap}
+
+/* ── FOOTER ── */
+.site-foot{background:var(--navy3);color:#b9c6e4;margin-top:72px}
+.site-foot .fgrid{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:32px;padding:52px 0 36px}
+.site-foot .brand .mark{background:rgba(245,200,76,.16)}
+.site-foot .brand .bname{color:#fff}
+.site-foot .brand .btag{color:#9db0d6}
+.site-foot .fabout{margin-top:14px;font-size:13px;line-height:1.65;max-width:280px}
+.site-foot h4{color:#fff;font-size:14px;font-weight:800;margin-bottom:14px;letter-spacing:.02em}
+.site-foot ul{list-style:none;display:grid;gap:9px}
+.site-foot ul a{font-size:13.5px;color:#b9c6e4}
+.site-foot ul a:hover{color:var(--gold)}
+.site-foot .fcontact li{font-size:13.5px;display:flex;gap:9px;align-items:flex-start}
+.site-foot .fcontact .fi{color:var(--gold);flex:none}
+.site-foot .fsocial{display:flex;gap:10px;margin-top:4px}
+.site-foot .fsocial a{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.1);display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#fff;transition:background .15s}
+.site-foot .fsocial a:hover{background:var(--gold);color:#0b1a3d}
+.fbottom{border-top:1px solid rgba(255,255,255,.09);padding:18px 0 26px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:12.5px;color:#8ea1c8}
+.fbottom a{color:#c7d3ec}
+.fbottom a:hover{color:var(--gold)}
+@media(max-width:900px){.site-foot .fgrid{grid-template-columns:1fr 1fr;padding-top:38px}}
+@media(max-width:520px){.site-foot .fgrid{grid-template-columns:1fr}}
+</style>
+</head>
+<body id="top">
+
+<!-- ══ TOP UTILITY BAR ══ -->
+<div class="topstrip">
+  <div class="wrap">
+    <span class="meta hide-sm"><span class="ic">📍</span><span data-school-location>Nigeria</span></span>
+    <span class="meta hide-sm"><span class="ic">📞</span><span>School Office</span></span>
+    <span class="meta hide-sm"><span class="ic">✉️</span><span>Powered by Scholaxia</span></span>
+    <div class="socials">
+      <a href="#contact" aria-label="Facebook">f</a>
+      <a href="#contact" aria-label="X">𝕏</a>
+      <a href="#contact" aria-label="Instagram">◎</a>
+      <a href="#contact" aria-label="YouTube">▶</a>
+      <a class="pill js-login" href="portal-app.html">Login <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</div>
+
+<!-- ══ HEADER ══ -->
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="School home">
+      <span class="mark" id="brandMark">
+        <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M5 12.5c4.6-.6 8.3.3 11.8 2.3v22c-3.5-2-7.2-2.9-11.8-2.3v-22Z" fill="#f5c84c"/><path d="M43 12.5c-4.6-.6-8.3.3-11.8 2.3v22c3.5-2 7.2-2.9 11.8-2.3v-22Z" fill="#f5c84c"/><path d="M24 15.5v21.7" stroke="#0b1a3d" stroke-width="2.2" stroke-linecap="round"/><path d="M12 17.8c2.1.2 3.9.8 5.4 1.7M28.8 19.5c1.5-.9 3.3-1.5 5.4-1.7" stroke="#0b1a3d" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </span>
+      <span class="btxt">
+        <span class="bname serif" data-school-name>School Portal</span>
+        <span class="btag">The Future of Intelligent Education in Africa.</span>
+      </span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="#top" class="on">Home</a>
+      <a href="#about">About</a>
+      <a href="#academics">Academics</a>
+      <a href="#admissions">Admissions</a>
+      <a href="#campus">Campus Life</a>
+      <a href="#news">News &amp; Events</a>
+      <a href="#contact">Contact</a>
+    </nav>
+    <a class="head-login js-login" href="portal-app.html" title="Login to your school dashboard">Login →</a>
+  </div>
+</header>
+
+<!-- ══ HERO ══ -->
+<section class="hero">
+  <div class="wrap">
+    <p class="hero-kicker">Welcome to <span data-school-name>Our School</span></p>
+    <h1>The Future of <span class="accent">Intelligent Education</span> in Africa.</h1>
+    <p class="hero-lead"><span data-school-name>Our School</span> brings students, teachers and parents together on one safe learning platform — results, exams, classes and study tools in one place.</p>
+    <div class="hero-actions">
+      <a class="btn-gold js-login" href="portal-app.html">Login to School Portal <span aria-hidden="true">→</span></a>
+      <a class="btn-ghost" href="#academics"><span class="play" aria-hidden="true">▶</span> Explore Our School</a>
+    </div>
+    <p class="hero-login-note" id="loginNote">Staff login opens your school dashboard. Students sign in with the school link.</p>
+  </div>
+  <div class="hero-badge" aria-hidden="true">
+    <span class="bi">🎓</span>
+    <div><b>Safe · Smart</b><span>Powered by Scholaxia</span></div>
+  </div>
+</section>
+
+<!-- ══ HIGHLIGHT STRIP ══ -->
+<div class="strip">
+  <div class="wrap">
+    <div class="inner">
+      <div class="item"><span class="ic">🏆</span><div><b>Academic Excellence</b><span>Top-tier education</span></div></div>
+      <div class="item"><span class="ic">💡</span><div><b>Innovative Learning</b><span>Smart &amp; modern tools</span></div></div>
+      <div class="item"><span class="ic">🤝</span><div><b>Supportive Community</b><span>Learn together</span></div></div>
+      <div class="item"><span class="ic">🚀</span><div><b>Brighter Future</b><span>Build your dreams</span></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ ABOUT ══ -->
+<section class="section" id="about">
+  <div class="wrap">
+    <div class="about-grid">
+      <div class="about-media">
+        <div class="photo"><img src="media/hero-classroom.png" alt="Students learning together" loading="lazy" /></div>
+        <div class="about-badge"><b>100%</b><span>Smart learning, safe study</span></div>
+      </div>
+      <div class="about-copy">
+        <span class="kicker">About <span data-school-name>Our School</span></span>
+        <h2 class="serif" style="font-size:clamp(26px,3.4vw,38px);color:var(--navy);margin-top:10px;line-height:1.15">Building a Smarter, Brighter Future Together</h2>
+        <p><span data-school-name>Our School</span> is a premier educational institution committed to academic excellence, character development and innovation. We provide a conducive environment for every learner to thrive, dream and achieve.</p>
+        <p>Our school portal keeps the whole school connected — student records, exams, results, fees and study devices in one secure dashboard.</p>
+        <a class="btn-gold js-login" href="portal-app.html">Go to School Portal <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="about-points">
+        <div class="apoint"><span class="ic">🎓</span><div><b>World-Class Curriculum</b><span>WAEC, NECO &amp; JAMB ready</span></div></div>
+        <div class="apoint"><span class="ic">💻</span><div><b>Smart Learning Platform</b><span>CBT, results &amp; AI support</span></div></div>
+        <div class="apoint"><span class="ic">👩‍🏫</span><div><b>Supportive Faculty</b><span>Experienced &amp; dedicated</span></div></div>
+        <div class="apoint"><span class="ic">⭐</span><div><b>Holistic Development</b><span>Academics, skills &amp; values</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ PROGRAMMES ══ -->
+<section class="section prog" id="academics">
+  <div class="wrap">
+    <div class="prog-layout">
+      <div class="section-head" style="margin-bottom:0">
+        <span class="kicker">Our Programmes</span>
+        <h2>Explore Our Academic Programmes</h2>
+        <p>From primary to advanced levels, we offer comprehensive programmes tailored for success.</p>
+      </div>
+      <div class="prog-cards">
+        <div class="pcard"><img src="media/feature-library.png" alt="" loading="lazy" /><div class="plabel"><span class="pic">📖</span><b>Primary School</b></div></div>
+        <div class="pcard"><img src="media/feature-live.png" alt="" loading="lazy" /><div class="plabel"><span class="pic">🎓</span><b>Secondary School</b></div></div>
+        <div class="pcard"><img src="media/feature-cbt.png" alt="" loading="lazy" /><div class="plabel"><span class="pic">🏛️</span><b>University Studies</b></div></div>
+        <div class="pcard"><img src="media/feature-ai.png" alt="" loading="lazy" /><div class="plabel"><span class="pic">💻</span><b>Online Learning</b></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ ADMISSIONS ══ -->
+<section class="section" id="admissions">
+  <div class="wrap">
+    <div class="adm-grid">
+      <div class="adm-media">
+        <img src="media/banner-1.png" alt="Students on campus" loading="lazy" />
+        <span class="adm-cta-badge">Apply Now!</span>
+      </div>
+      <div class="adm-copy">
+        <span class="kicker">Admissions</span>
+        <h2 class="serif" style="font-size:clamp(26px,3.4vw,38px);color:var(--navy);margin-top:10px;line-height:1.15">Join the <span data-school-name>Our School</span> Family</h2>
+        <p>Getting started is easy! Follow our simple admission process and take the first step towards a greater future.</p>
+        <div class="steps">
+          <div class="step"><div class="sn">1</div><b>Apply Online</b><span>Visit the school office</span></div>
+          <div class="step"><div class="sn">2</div><b>Upload Documents</b><span>Bring your records</span></div>
+          <div class="step"><div class="sn">3</div><b>Get Admitted</b><span>Start learning</span></div>
+        </div>
+        <a class="btn-gold js-login" href="portal-app.html" style="margin-top:24px">School Portal Login <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ CAMPUS LIFE ══ -->
+<section class="section campus" id="campus">
+  <div class="wrap">
+    <div class="campus-grid">
+      <div class="section-head" style="margin-bottom:0">
+        <span class="kicker">Campus Life</span>
+        <h2>A Vibrant Campus Experience</h2>
+        <p>From modern facilities to exciting activities, <span data-school-name>our school</span> offers more than just academics.</p>
+      </div>
+      <div class="campus-photos">
+        <div class="cphoto"><img src="media/banner-2.png" alt="School campus" loading="lazy" /></div>
+        <div class="cphoto"><img src="media/banner-3.png" alt="Students in class" loading="lazy" /></div>
+        <div class="cphoto"><img src="media/banner-4.png" alt="School sports" loading="lazy" /></div>
+        <div class="cphoto"><img src="media/showcase-student.png" alt="Student reading" loading="lazy" /></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ NEWS ══ -->
+<section class="section" id="news">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">News &amp; Events</span>
+      <h2>Stay Updated</h2>
+      <p>Get the latest news, events and updates from <span data-school-name>our school</span>.</p>
+    </div>
+    <div class="news-grid">
+      <article class="ncard">
+        <div class="nimg"><img src="media/banner-3.png" alt="" loading="lazy" /></div>
+        <div class="nbody"><span class="ndate">School Update</span><h3><span data-school-name>Our School</span> Wins Best Education Brand 2026</h3><p>Our school is recognised for excellence in teaching, innovation and student care.</p></div>
+      </article>
+      <article class="ncard">
+        <div class="nimg"><img src="media/hero-dashboard.png" alt="" loading="lazy" /></div>
+        <div class="nbody"><span class="ndate">Exam Tips</span><h3>JAMB Success Tips for 2027 Candidates</h3><p>Simple study habits that help students pass with confidence.</p></div>
+      </article>
+      <article class="ncard">
+        <div class="nimg"><img src="media/banner-4.png" alt="" loading="lazy" /></div>
+        <div class="nbody"><span class="ndate">Sports</span><h3>Annual School Sports Championship</h3><p>Celebrating teamwork, discipline and healthy competition.</p></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ══ CTA + CONTACT ══ -->
+<section class="section" id="contact" style="padding-top:0">
+  <div class="wrap">
+    <div class="ctaband">
+      <div>
+        <h2>Ready for your school dashboard?</h2>
+        <p>Login with your school account. Manage students, exams, results and more on <span data-school-name>our school</span>'s portal.</p>
+      </div>
+      <div class="actions">
+        <a class="btn-gold js-login" href="portal-app.html">Login <span aria-hidden="true">→</span></a>
+        <a class="btn-ghost" href="#top">Back to Top</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ FOOTER ══ -->
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="fgrid">
+      <div>
+        <div class="brand">
+          <span class="mark" id="footMark">
+            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M5 12.5c4.6-.6 8.3.3 11.8 2.3v22c-3.5-2-7.2-2.9-11.8-2.3v-22Z" fill="#f5c84c"/><path d="M43 12.5c-4.6-.6-8.3.3-11.8 2.3v22c3.5-2 7.2-2.9 11.8-2.3v-22Z" fill="#f5c84c"/><path d="M24 15.5v21.7" stroke="#071430" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="btxt">
+            <span class="bname serif" data-school-name>School Portal</span>
+            <span class="btag">The Future of Intelligent Education in Africa.</span>
+          </span>
+        </div>
+        <p class="fabout"><span data-school-name>Our School</span> — safe, smart and connected learning for every student. Powered by Scholaxia.</p>
+      </div>
+      <div>
+        <h4>Quick Links</h4>
+        <ul>
+          <li><a href="#top">Home</a></li>
+          <li><a href="#about">About</a></li>
+          <li><a href="#academics">Academics</a></li>
+          <li><a href="#admissions">Admissions</a></li>
+          <li><a href="#campus">Campus Life</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Contact Us</h4>
+        <ul class="fcontact">
+          <li><span class="fi">📍</span><span data-school-location>Nigeria</span></li>
+          <li><span class="fi">🌐</span><span>Scholaxia School Platform</span></li>
+          <li><span class="fi">🔐</span><span><a class="js-login" href="portal-app.html">School Portal Login</a></span></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Follow Us</h4>
+        <div class="fsocial">
+          <a href="#contact" aria-label="Facebook">f</a>
+          <a href="#contact" aria-label="X">𝕏</a>
+          <a href="#contact" aria-label="Instagram">◎</a>
+          <a href="#contact" aria-label="YouTube">▶</a>
+        </div>
+      </div>
+    </div>
+    <div class="fbottom">
+      <span>© 2026 <span data-school-name>Our School</span>. All rights reserved. | Learn Smart. Pass Once.</span>
+      <span>Powered by <a href="https://scholaxia.com/" target="_blank" rel="noopener">Scholaxia</a></span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  /* School link can be <slug>.scholaxia.com, /school/<slug>/, or ?school=<slug>. */
+  var slug = (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("school");
+      if (q) return q.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      var h = location.hostname.toLowerCase();
+      if (h.endsWith(".scholaxia.com") && h !== "scholaxia.com" && h !== "www.scholaxia.com") return h.split(".")[0];
+      var m = location.pathname.match(/\/school\/([a-z0-9-]+)/i);
+      if (m) return m[1].toLowerCase();
+    } catch (e) {}
+    return "";
+  })();
+
+  var API = "https://scholaxia1.onrender.com/api/v1";
+  (function () {
+    var h = location.hostname.toLowerCase();
+    if (h === "localhost" || h === "127.0.0.1" || /\.onrender\.com$/.test(h)) API = location.origin + "/api/v1";
+  })();
+
+  function getJSON(path) {
+    return fetch(API + path).then(function (r) {
+      if (!r.ok) throw new Error("not found");
+      return r.json();
+    });
+  }
+
+  function setAll(sel, text) {
+    Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) {
+      el.textContent = text || "";
+    });
+  }
+
+  function logoImg(url, alt) {
+    var img = document.createElement("img");
+    img.src = url;
+    img.alt = alt || "";
+    img.onerror = function () { img.remove(); };
+    return img;
+  }
+
+  function applySchool(d) {
+    if (!d) return;
+    var name = d.name || "School Portal";
+    document.title = name + " — School Portal";
+    setAll("[data-school-name]", name);
+    var loc = [d.city, d.state].filter(Boolean).join(", ") || "Nigeria";
+    setAll("[data-school-location]", loc);
+    if (d.logo_url) {
+      ["brandMark", "footMark"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) { el.innerHTML = ""; el.appendChild(logoImg(d.logo_url, name)); }
+      });
+    }
+    if (d.login_open === false) {
+      Array.prototype.forEach.call(document.querySelectorAll(".js-login"), function (a) {
+        a.setAttribute("aria-disabled", "true");
+        a.setAttribute("href", "#contact");
+        a.title = "School portal opens after approval";
+      });
+      var note = document.getElementById("loginNote");
+      if (note) note.textContent = "This school is not approved yet. The dashboard opens after Scholaxia approves it.";
+    }
+  }
+
+  if (!slug) return;
+  getJSON("/school-portal/" + encodeURIComponent(slug) + "/public")
+    .then(applySchool)
+    .catch(function () {
+      return getJSON("/public/schools/by-slug/" + encodeURIComponent(slug)).then(applySchool);
+    })
+    .catch(function () {});
+})();
+</script>
+</body>
+</html>

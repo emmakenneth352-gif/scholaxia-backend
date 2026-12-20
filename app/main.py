@@ -306,7 +306,8 @@ async def _school_host_response(request: Request, slug: str, full_path: str):
 
     path = (full_path or "").strip()
     if not path or path.endswith("/"):
-        return _static_file("portal-app.html")
+        # School link root: branded school landing page (school name + Login → portal).
+        return _static_file("school-home.html")
     # Student CBT examination portal: <slug>.scholaxia.com/exam or /exam/
     if path.strip("/") == "exam":
         return _static_file("exam-app.html")
