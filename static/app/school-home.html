@@ -104,7 +104,7 @@ img{max-width:100%;display:block}
 .about-media{position:relative}
 .about-media .photo{border-radius:22px;overflow:hidden;box-shadow:0 22px 50px rgba(11,26,61,.16);background:linear-gradient(135deg,#dfe8fb,#c9d8f5);aspect-ratio:4/3}
 .about-media .photo img{width:100%;height:100%;object-fit:cover}
-.about-badge{position:absolute;right:-16px;bottom:-18px;background:var(--navy);color:#fff;border-radius:18px;padding:16px 20px;text-align:center;box-shadow:0 16px 34px rgba(11,26,61,.32);border:2px solid rgba(245,200,76,.55);min-width:120px}
+.about-badge{position:absolute;right:14px;bottom:14px;background:var(--navy);color:#fff;border-radius:18px;padding:16px 20px;text-align:center;box-shadow:0 16px 34px rgba(11,26,61,.32);border:2px solid rgba(245,200,76,.55);min-width:120px}
 .about-badge b{display:block;font-size:22px;color:var(--gold);font-family:'Playfair Display',Georgia,serif;line-height:1}
 .about-badge span{font-size:11px;color:#c7d3ec;display:block;margin-top:4px;line-height:1.3}
 .about-copy p{color:var(--mut);margin-top:14px;line-height:1.72;font-size:15px}
@@ -280,7 +280,7 @@ img{max-width:100%;display:block}
   <div class="wrap">
     <div class="about-grid">
       <div class="about-media">
-        <div class="photo"><img src="media/hero-classroom.png" alt="Students learning together" loading="lazy" /></div>
+        <div class="photo"><img src="media/feature-live.png" alt="Students learning together" loading="lazy" /></div>
         <div class="about-badge"><b>100%</b><span>Smart learning, safe study</span></div>
       </div>
       <div class="about-copy">
@@ -470,15 +470,25 @@ img{max-width:100%;display:block}
   })();
 
   var API = "https://scholaxia1.onrender.com/api/v1";
+  var API_FALLBACK = null;
   (function () {
     var h = location.hostname.toLowerCase();
-    if (h === "localhost" || h === "127.0.0.1" || /\.onrender\.com$/.test(h)) API = location.origin + "/api/v1";
+    if (h === "localhost" || h === "127.0.0.1" || /\.onrender\.com$/.test(h)) {
+      API = location.origin + "/api/v1";
+      API_FALLBACK = "https://scholaxia1.onrender.com/api/v1";
+    }
   })();
 
-  function getJSON(path) {
-    return fetch(API + path).then(function (r) {
+  function fetchJSON(base, path) {
+    return fetch(base + path).then(function (r) {
       if (!r.ok) throw new Error("not found");
       return r.json();
+    });
+  }
+  function getJSON(path) {
+    return fetchJSON(API, path).catch(function (e) {
+      if (API_FALLBACK) return fetchJSON(API_FALLBACK, path);
+      throw e;
     });
   }
 
