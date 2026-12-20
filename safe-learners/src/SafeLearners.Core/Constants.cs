@@ -58,6 +58,18 @@ public static class SlConstants
     };
 
     public const string GuardPipeName = "SafeLearnersGuard";
+
+    /// <summary>File associations used while ACTIVE: documents open, videos are blocked.</summary>
+    public const string BlockedVideoProgId = "SafeLearners.BlockedVideo";
+    public const string BlockedFileSwitch = "--blocked-file";
+    public static readonly string[] VideoExtensions =
+    {
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".3gp",
+    };
+    public static readonly string[] DocumentExtensions =
+    {
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".rtf", ".csv",
+    };
     // Public Render backend used by installed PCs. LAN and localhost stay as fallbacks.
     public const string DefaultApiBaseUrl = "https://scholaxia1.onrender.com";
     public const string LanApiBaseUrl = "http://192.168.96.202:8000";
@@ -93,7 +105,7 @@ public static class SlConstants
         "cmd", "powershell", "pwsh", "powershell_ise", "wt", "WindowsTerminal", "conhost",
         "taskmgr", "Taskmgr", "regedit", "reg", "mmc", "gpedit", "secpol", "compmgmt",
         "devmgmt", "msconfig", "control", "SystemSettings", "wscript", "cscript", "mshta",
-        "rundll32", "wmic", "ProcessHacker", "procexp", "explorer",
+        "rundll32", "wmic", "ProcessHacker", "procexp",
         // Other browsers and network tools
         "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "tor",
         "AnyDesk", "TeamViewer", "NordVPN", "ExpressVPN", "ProtonVPN", "openvpn",
@@ -103,6 +115,10 @@ public static class SlConstants
         "WinStore.App", "Microsoft.StorePurchaseApp", "ApplicationFrameHost",
         "Cortana", "SearchApp", "GameBar", "Skype", "Teams", "ms-teams", "Zoom",
         "VLC", "vlc", "obs64", "obs32", "Bandicam", "Camtasia", "ShareX",
+        // Video players and media apps blocked while ACTIVE
+        "wmplayer", "mpv", "mpc-hc", "mpc-be", "PotPlayerMini", "PotPlayerMini64",
+        "KMPlayer", "GOM", "RealPlayer", "QuickTimePlayer", "Video.UI",
+        "Microsoft.Photos", "Photos", "Clipchamp", "Movies", "Films",
     };
 
     /// <summary>Keyboard behaviour blocked while ACTIVE (Ctrl+Shift+Alt+U stays open).</summary>

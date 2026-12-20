@@ -24,6 +24,7 @@ public sealed class GuardEngine : IDisposable
     private DateTimeOffset _paymentUntil = DateTimeOffset.MinValue;
     private List<string> _paymentDomains = new();
     private string _lastOpenedUrlId = "";
+    private string _lastPowerCommandId = "";
     private DateTimeOffset _lastReassert = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBootReassert = DateTimeOffset.MinValue;
     private DateTimeOffset _lastFullWatchdog = DateTimeOffset.MinValue;
@@ -115,9 +116,19 @@ public sealed class GuardEngine : IDisposable
                     Tick();
                 }
                 return new PipeResponse { Ok = true };
+            case PipeCommands.Power:
+                return HandlePower(request.Action);
             default:
                 return new PipeResponse { Ok = false, Error = "Unknown command" };
         }
+    }
+
+    private PipeResponse HandlePower(string? action)
+    {
+        if (!_store.State.IsLocked)
+            return new PipeResponse { Ok = false, Error = "Use the normal Windows power menu when Study Mode is not active" };
+        var result = WindowsPolicies.ExecutePowerAction(action);
+        return new PipeResponse { Ok = result.Ok, Error = result.Ok ? null : result.Message, Message = result.Message };
     }
 
     private GuardState CloneState()
@@ -132,7 +143,9 @@ public sealed class GuardEngine : IDisposable
             PolicyVersion = s.PolicyVersion, SubscriptionStatus = s.SubscriptionStatus,
             SubscriptionPlan = s.SubscriptionPlan, SubscriptionExpiresAt = s.SubscriptionExpiresAt,
             StudyHomeUrl = s.StudyHomeUrl, SnapshotToken = s.SnapshotToken, IssuedAt = s.IssuedAt,
-            OpenUrl = s.OpenUrl, OpenUrlId = s.OpenUrlId, LocalUnlockAt = s.LocalUnlockAt,
+            OpenUrl = s.OpenUrl, OpenUrlId = s.OpenUrlId,
+            PowerCommand = s.PowerCommand, PowerCommandId = s.PowerCommandId,
+            LocalUnlockAt = s.LocalUnlockAt,
             UpdatedAt = s.UpdatedAt,
         };
     }
@@ -183,6 +196,8 @@ public sealed class GuardEngine : IDisposable
             state.IssuedAt = snap.IssuedAt;
             state.OpenUrl = snap.OpenUrl ?? "";
             state.OpenUrlId = snap.OpenUrlId ?? "";
+            state.PowerCommand = snap.PowerCommand ?? "";
+            state.PowerCommandId = snap.PowerCommandId ?? "";
             _store.Save();
             Tick();
             SlLog.Write(SlConstants.GuardLogPath,
@@ -335,6 +350,15 @@ public sealed class GuardEngine : IDisposable
                 var fingerprint = Signature(allowed) + "#" + Signature(activePaymentDomains) + "#" +
                                   state.PolicyVersion + "#" + approvedSignature;
 
+                // Admin remote power command (safe shutdown/restart), executed once per id.
+                if (!string.IsNullOrEmpty(state.PowerCommand) && !string.IsNullOrEmpty(state.PowerCommandId)
+                    && state.PowerCommandId != _lastPowerCommandId)
+                {
+                    _lastPowerCommandId = state.PowerCommandId;
+                    SlLog.Write(SlConstants.GuardLogPath, "Admin remote power command: " + state.PowerCommand);
+                    WindowsPolicies.ExecutePowerAction(state.PowerCommand);
+                }
+
                 if (!_lockdownApplied)
                 {
                     ApplyChromePolicy(allowed, activePaymentDomains);
@@ -362,11 +386,6 @@ public sealed class GuardEngine : IDisposable
                     }
                     _appliedFingerprint = fingerprint;
                     WriteSyncStatus();
-                    // Restart the kiosk browser so the study dashboard reflects the new allowlist immediately.
-                    WindowsPolicies.KillUnmanagedChrome();
-                    WindowsPolicies.KillByName("chrome");
-                    _lastLaunchUrl = "";
-                    _lastChromeLaunchAt = DateTimeOffset.MinValue;
                     SlLog.Write(SlConstants.GuardLogPath,
                         $"URLAllowlist updated live: {allowed.Count} site(s), apps={approved.Count}, payment={activePaymentDomains.Count}");
                 }
@@ -383,7 +402,7 @@ public sealed class GuardEngine : IDisposable
                     _lastBootReassert = now;
                 }
 
-                // Fast default-deny process kill every 50ms (consoles, tools, explorer).
+                // Fast default-deny process kill every 50ms (unapproved apps, tools, browsers).
                 WindowsPolicies.KillBlockedProcessesFast(approved);
 
                 // Full watchdog: unmanaged Chrome, suspended apps, relaunch control app/browser every 250ms.
@@ -424,6 +443,7 @@ public sealed class GuardEngine : IDisposable
             _paymentUntil = DateTimeOffset.MinValue;
             _paymentDomains.Clear();
             _lastOpenedUrlId = "";
+            _lastPowerCommandId = "";
             _lastLaunchUrl = "";
             _lastReassert = DateTimeOffset.MinValue;
             _lastBootReassert = DateTimeOffset.MinValue;
@@ -461,7 +481,7 @@ public sealed class GuardEngine : IDisposable
             SlLog.Write(SlConstants.GuardLogPath, $"Terminated {blockedKilled} blocked/unmanaged process(es)");
         }
 
-        // Default-deny process kill (also keeps explorer.exe dead while ACTIVE).
+        // Default-deny process kill (explorer.exe stays allowed on the flexible desktop).
         WindowsPolicies.KillBlockedProcessesFast(approved);
 
         // Detect and replace suspended (frozen) protected processes.
@@ -536,7 +556,18 @@ public sealed class GuardEngine : IDisposable
             }
         }
 
-        // 3. Managed Chrome kiosk.
+        // 3. Flexible managed desktop: keep explorer.exe (taskbar, Start, documents) running.
+        if (!SessionLauncher.IsInteractiveProcessRunning("explorer"))
+        {
+            if (now - _lastAppLaunchAt > TimeSpan.FromMilliseconds(500))
+            {
+                _lastAppLaunchAt = now;
+                SessionLauncher.Launch(WindowsPolicies.ExplorerPath);
+                SlLog.Write(SlConstants.GuardLogPath, "Watchdog relaunched explorer.exe");
+            }
+        }
+
+        // 4. Managed study browser (normal window, opened once; student can reopen from the bar).
         var chromePath = _hw.ChromePath;
         if (string.IsNullOrEmpty(chromePath) || !File.Exists(chromePath))
         {
@@ -576,17 +607,17 @@ public sealed class GuardEngine : IDisposable
             return;
         }
 
-        if (!chromeRunning)
+        if (!chromeRunning && _lastChromeLaunchAt == DateTimeOffset.MinValue)
         {
-            // With 0 allowed sites render the local study-home.html (never a blocked loop).
+            // Open the study browser once at activation. If the student closes
+            // it, they can reopen it from the study bar or the app (flexible desktop).
             var url = !string.IsNullOrEmpty(state.OpenUrl)
                 ? state.OpenUrl
                 : (allowed.Count > 0 ? "https://" + allowed[0] : SlConstants.StudyHomeUrl);
-            if (now - _lastChromeLaunchAt < TimeSpan.FromMilliseconds(500)) return;
             LaunchManagedChrome(chromePath, url);
             _lastLaunchUrl = url;
             _lastChromeLaunchAt = now;
-            SlLog.Write(SlConstants.GuardLogPath, "Watchdog relaunched managed Chrome: " + url);
+            SlLog.Write(SlConstants.GuardLogPath, "Opened managed study browser: " + url);
         }
     }
 

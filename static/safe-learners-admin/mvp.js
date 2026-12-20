@@ -300,6 +300,8 @@
       var acts = '<div class="actions">';
       if (d.status !== 'ACTIVE') acts += '<button class="btn success small" data-action="approve" data-id="' + d.id + '">Approve / Activate</button>';
       if (d.status === 'ACTIVE') acts += '<button class="btn danger small" data-action="deactivate" data-id="' + d.id + '">Deactivate Computer</button>';
+      if (d.status === 'ACTIVE') acts += '<button class="btn secondary small" data-action="power" data-command="shutdown" data-id="' + d.id + '">Shut Down</button>';
+      if (d.status === 'ACTIVE') acts += '<button class="btn secondary small" data-action="power" data-command="restart" data-id="' + d.id + '">Restart</button>';
       acts += '<button class="btn secondary small" data-action="monitor" data-id="' + d.id + '" data-active="' + (!d.is_monitored) + '">' + (d.is_monitored ? 'Stop Monitoring' : 'Start Monitoring') + '</button>';
       acts += '<button class="btn secondary small" data-action="open-url" data-id="' + d.id + '">Open URL</button>';
       acts += '<button class="btn secondary small" data-action="ticket" data-id="' + d.id + '">Offline Unlock Ticket</button>';
@@ -383,12 +385,21 @@
 
     html += '<div class="card"><div class="card-head"><h3>Add approved educational desktop app</h3></div><div class="card-body">' +
       '<form id="appForm" class="form-row">' +
+      '<div class="field"><label>Quick preset</label><select id="appPreset"><option value="">Choose a suite\u2026</option>' +
+      '<option value="Microsoft Word|C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE">Microsoft Word (Office 64-bit)</option>' +
+      '<option value="Microsoft Excel|C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE">Microsoft Excel (Office 64-bit)</option>' +
+      '<option value="Microsoft PowerPoint|C:\\Program Files\\Microsoft Office\\root\\Office16\\POWERPNT.EXE">Microsoft PowerPoint (Office 64-bit)</option>' +
+      '<option value="Microsoft Word|C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\WINWORD.EXE">Microsoft Word (Office 32-bit)</option>' +
+      '<option value="Microsoft Excel|C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\EXCEL.EXE">Microsoft Excel (Office 32-bit)</option>' +
+      '<option value="Microsoft PowerPoint|C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\POWERPNT.EXE">Microsoft PowerPoint (Office 32-bit)</option>' +
+      '<option value="CorelDRAW|C:\\Program Files\\Corel\\CorelDRAW Graphics Suite 2024\\Programs64\\CorelDRW.exe">CorelDRAW (64-bit, 2024 path)</option>' +
+      '</select></div>' +
       '<div class="field"><label>App name</label><input name="name" required placeholder="Khan Academy" style="width:190px" /></div>' +
       '<div class="field"><label>Executable path</label><input name="executable_path" required placeholder="C:\\Program Files\\Khan Academy\\Khan.exe" style="width:330px" /></div>' +
       '<div class="field"><label>Applies to</label><select name="device_id"><option value="">All devices (global)</option>' +
       devices.map(function (d) { return '<option value="' + d.id + '">' + esc(d.hostname || d.device_uid.slice(0, 10)) + ' \u2014 ' + esc(d.status) + '</option>'; }).join('') +
       '</select></div><button type="submit" class="btn primary">Add App</button></form>' +
-      '<p class="muted" style="font-size:12px;margin-top:9px">While a device is ACTIVE only Safe Learners, the managed Chrome browser and these approved educational apps can run. All other browsers and social media apps are blocked automatically. Changes sync to the guard in about 2 seconds.</p>' +
+      '<p class="muted" style="font-size:12px;margin-top:9px">Primary enforcement: while a device is ACTIVE, the desktop stays flexible (explorer, Start menu and documents work) and only Safe Learners, the managed Chrome browser and these approved apps can run. Documents (.doc, .docx, .xls, .xlsx, .ppt, .pptx, .pdf, .txt, .rtf, .csv) open normally; video files (.mp4, .mkv, .avi, .mov, .wmv, .flv, .webm, .m4v, .3gp) are blocked with \u201CBlocked by Study Policy\u201D. Changes sync in about 2 seconds.</p>' +
       '</div></div>';
 
     html += '<div class="card"><div class="card-head"><h3>Approved desktop apps</h3><span class="muted">' + apps.length + ' app(s)</span></div><div class="card-body flush table-wrap">' +
@@ -414,6 +425,16 @@
       } catch (err) { toast(err.message, true); }
     };
     var appForm = $('appForm');
+    var appPreset = $('appPreset');
+    if (appPreset && appForm) appPreset.onchange = function () {
+      if (!appPreset.value) return;
+      var parts = appPreset.value.split('|');
+      var nameInput = appForm.querySelector('[name=name]');
+      var pathInput = appForm.querySelector('[name=executable_path]');
+      if (nameInput) nameInput.value = parts[0] || '';
+      if (pathInput) pathInput.value = parts[1] || '';
+      appPreset.value = '';
+    };
     if (appForm) appForm.onsubmit = async function (e) {
       e.preventDefault();
       var fd = new FormData(appForm);
@@ -807,6 +828,11 @@
         if (!confirm('Deactivate this computer? Chrome policies are removed and the student is unlocked.')) return;
         await api('POST', '/sl/admin/devices/' + id + '/deactivate', { note: 'Deactivated from MVP dashboard' });
         toast('Device deactivated. Rollback pushed to guard.');
+      } else if (action === 'power') {
+        var cmd = btn.getAttribute('data-command') === 'restart' ? 'restart' : 'shutdown';
+        if (!confirm((cmd === 'restart' ? 'Restart' : 'Shut down') + ' this computer safely now? Save work on the PC first.')) return;
+        await api('POST', '/sl/admin/devices/' + id + '/command', { command: cmd });
+        toast('Clean ' + cmd + ' command queued. The guard runs it on the next heartbeat.');
       } else if (action === 'monitor') {
         var active = btn.getAttribute('data-active') === 'true';
         await api('POST', '/sl/admin/devices/' + id + '/monitor', { active: active });

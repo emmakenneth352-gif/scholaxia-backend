@@ -289,6 +289,17 @@ async def run_flow(client, Session):
     snap2 = sl_signing.verify_document(hb2.json()["snapshot"]["token"])
     check("guard ack clears the forced URL", snap2["open_url"] == "")
 
+    # Admin remote safe power commands (shutdown/restart) + guard ack.
+    bad_power = await client.post(f"/api/sl/admin/devices/{device_id}/command", headers=admin_headers, json={"command": "hibernate"})
+    check("invalid power command rejected", bad_power.status_code == 400)
+    power = await client.post(f"/api/sl/admin/devices/{device_id}/command", headers=admin_headers, json={"command": "restart"})
+    check("admin can queue a safe restart command", power.status_code == 200)
+    snap_power = sl_signing.verify_document(power.json()["snapshot"]["token"])
+    check("power command reaches signed snapshot", snap_power.get("power_command") == "restart" and bool(snap_power.get("power_command_id")))
+    hb_power = await client.post("/api/sl/device/heartbeat", headers=student_headers, json={"last_power_command_id": snap_power["power_command_id"]})
+    snap_power2 = sl_signing.verify_document(hb_power.json()["snapshot"]["token"])
+    check("guard ack clears the power command", snap_power2.get("power_command") == "" and snap_power2.get("power_command_id") == "")
+
     # Monitoring toggle + frame upload + admin frame fetch.
     mon = await client.post(f"/api/sl/admin/devices/{device_id}/monitor", headers=admin_headers, json={"active": True})
     snap = sl_signing.verify_document(mon.json()["snapshot"]["token"])

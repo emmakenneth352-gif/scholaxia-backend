@@ -572,6 +572,9 @@ async def ensure_safe_learners_schema() -> None:
     except Exception as exc:
         logger.warning("ensure_safe_learners_schema: %s", exc)
     stmts = (
+        # Migration 003: admin remote safe power commands.
+        "ALTER TABLE safe_learners.devices ADD COLUMN IF NOT EXISTS pending_power_command VARCHAR(16) NULL",
+        "ALTER TABLE safe_learners.devices ADD COLUMN IF NOT EXISTS pending_power_command_id VARCHAR(64) NULL",
         # Default subscription plans (same seed as migration 001).
         """
         INSERT INTO safe_learners.subscription_plans

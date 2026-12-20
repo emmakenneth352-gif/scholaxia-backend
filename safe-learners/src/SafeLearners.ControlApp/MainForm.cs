@@ -48,6 +48,7 @@ public sealed partial class MainForm : Form
     private StateSnapshot? _snapshot;
     private DeviceInfo? _device;
     private string _pendingAckOpenUrlId = "";
+    private string _pendingAckPowerCommandId = "";
     private string _reportedLocalUnlock = "";
     private string? _pendingPaymentReference;
     private bool _verifyBusy;
@@ -439,6 +440,7 @@ public sealed partial class MainForm : Form
         _lastSync = DateTime.Now;
         _hasSynced = true;
         if (!string.IsNullOrEmpty(snap.OpenUrlId)) _pendingAckOpenUrlId = snap.OpenUrlId;
+        if (!string.IsNullOrEmpty(snap.PowerCommandId)) _pendingAckPowerCommandId = snap.PowerCommandId;
 
         // Submit the signed snapshot to the guard service (authoritative verifier).
         var pipe = await Task.Run(() => GuardPipeClient.TrySend(new PipeRequest
@@ -509,11 +511,13 @@ public sealed partial class MainForm : Form
         }
         if (_openBrowserBtn != null) _openBrowserBtn.Visible = locked;
         if (_minimizeBtn != null) _minimizeBtn.Visible = locked;
+        if (_shutdownBtn != null) _shutdownBtn.Visible = locked;
+        if (_restartBtn != null) _restartBtn.Visible = locked;
 
         if (locked && !wasLocked)
         {
-            // ACTIVE: pin the app in a borderless, maximized workspace with
-            // no Minimize, Maximize or Close buttons (Alt+F4 is also hooked).
+            // ACTIVE (Flexible Managed Desktop): keep Safe Learners as a normal
+            // resizable app. The desktop, documents and approved apps stay usable.
             if (!_hasPreLock)
             {
                 _preLockBorder = FormBorderStyle;
@@ -524,14 +528,12 @@ public sealed partial class MainForm : Form
             try
             {
                 TopMost = false;
-                WindowState = FormWindowState.Normal;
-                FormBorderStyle = FormBorderStyle.None;
-                ControlBox = false;
-                MinimizeBox = false;
-                MaximizeBox = false;
-                var area = Screen.FromControl(this).WorkingArea;
-                Bounds = area;
-                WindowState = FormWindowState.Maximized;
+                FormBorderStyle = FormBorderStyle.Sizable;
+                ControlBox = true;
+                MinimizeBox = true;
+                MaximizeBox = true;
+                if (WindowState == FormWindowState.Minimized)
+                    WindowState = FormWindowState.Normal;
             }
             catch { }
         }
@@ -575,7 +577,7 @@ public sealed partial class MainForm : Form
         if (!monitored && _monitorTimer.Enabled) _monitorTimer.Stop();
 
         if (locked && !wasLocked)
-            SetBottomStatus("Study mode is ACTIVE. Press Ctrl+Shift+Alt+U for Admin Offline Unlock.", Color.FromArgb(255, 196, 170));
+            SetBottomStatus("Study mode ACTIVE. Flexible desktop on. Press Ctrl+Shift+Alt+U for Admin Offline Unlock.", Color.FromArgb(255, 196, 170));
         if (!locked && wasLocked)
             SetBottomStatus("Computer unlocked. Chrome policies removed; normal desktop restored.", UiTheme.Mint);
 
@@ -615,8 +617,10 @@ public sealed partial class MainForm : Form
                 _reportedLocalUnlock = guardUnlock!;
             }
             var ackId = string.IsNullOrEmpty(_pendingAckOpenUrlId) ? null : _pendingAckOpenUrlId;
-            var resp = await _api.HeartbeatAsync(_hw, ackId, localUnlock);
+            var powerAckId = string.IsNullOrEmpty(_pendingAckPowerCommandId) ? null : _pendingAckPowerCommandId;
+            var resp = await _api.HeartbeatAsync(_hw, ackId, localUnlock, null, powerAckId);
             _pendingAckOpenUrlId = "";
+            _pendingAckPowerCommandId = "";
             await ApplyDeviceResponseAsync(resp, fromHeartbeat: true);
             if (_locked)
             {
@@ -979,6 +983,17 @@ public sealed partial class MainForm : Form
     }
 
     // -------------------------------------------------------------- form events
+
+    private void RequestPower(string action)
+    {
+        var label = action == "restart" ? "restart" : "shut down";
+        var answer = MessageBox.Show(this,
+            "Do you want to " + label + " this computer now?\n\nSave your work first. Windows will close safely.",
+            "Safe Learners", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes) return;
+        var resp = GuardPipeClient.Send(new PipeRequest { Cmd = PipeCommands.Power, Action = action }, 1500);
+        if (!resp.Ok) SetBottomStatus(resp.Error ?? "Could not start power action.", UiTheme.Coral);
+    }
 
     private void OpenManagedBrowser()
     {

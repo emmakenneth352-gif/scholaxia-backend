@@ -86,34 +86,41 @@ Backend integration lives in the main Scholaxia app:
 4. Admin clicks **Approve / Activate** (or the code was pre-approved) → the
    device gets a signed `ACTIVE` snapshot. Within about 2 seconds:
    Sign Out is hidden/disabled and logout API returns 409; the guard applies
-   Chrome Enterprise Policies, launches managed Chrome kiosk with
-   `--user-data-dir="C:\ProgramData\SafeLearners\ChromeData"`, starts the
-   study bar/session agent and OS lockdown. While `ACTIVE`, the control app
-   shows **Open Browser** and **Minimize** buttons, and the top study bar has
-   a **Safe Learners** button to restore the control app.
+   Chrome Enterprise Policies, opens managed Chrome as a normal resizable
+   window with `--user-data-dir="C:\ProgramData\SafeLearners\ChromeData"`,
+   starts the study bar/session agent and **Flexible Managed Desktop**
+   enforcement. `explorer.exe`, the Start menu, documents and approved apps
+   stay usable. The control app is a normal window with **Open Browser**,
+   **Minimize**, **Shut Down** and **Restart** buttons; the persistent study
+   bar has **Safe Learners**, **Browser**, **Shut Down** and **Restart**.
+   Admin can also queue a clean shut down or restart from the dashboard.
 5. Buying a plan opens an isolated payment window; payment domains
    (`checkout.paystack.com`, `standard.paystack.co`, `checkout.flutterwave.com`)
    are whitelisted only for the checkout session and removed when it closes.
    Subscription days are added only after server-side verification or a
    verified webhook, and the device receives a signed receipt.
 6. Admin **Deactivate Computer** sends a signed `DEACTIVATED` snapshot → guard
-   removes Chrome policies, restores shell/Task Manager/Registry/bcdedit/USB/
-   monitors/AppLocker, kills the managed browser and session agent, re-enables
-   Sign Out and window Close. Uninstall runs the emergency restore silently.
+   removes Chrome policies, restores Explorer shell/Task Manager/Registry/
+   bcdedit/USB/monitors/AppLocker, restores the saved video file associations,
+   kills the managed browser and session agent, re-enables Sign Out and window
+   Close. Uninstall runs the emergency restore silently.
 
 ## Guard enforcement details (`SafeLearnersGuard.exe`)
 
 * Windows service (`sc create ... binPath= "\"...\SafeLearnersGuard.exe\" --service" start= auto`),
   `sc failure ... actions= restart/0/restart/0/restart/0` instant restart.
 * Watchdog every 250 ms (50 ms enforcement tick + WMI `Win32_ProcessStartTrace`
-  interceptor): relaunches `SafeLearners.exe`, the session agent and managed
-  Chrome if killed or suspended; kills unmanaged Chrome browser processes and
-  every unapproved process with a default-deny policy (consoles, Task Manager,
+  interceptor): relaunches `SafeLearners.exe`, the session agent and
+  `explorer.exe` if they stop; reopens managed Chrome only when asked (startup,
+  **Browser** / **Open Browser**, or Admin Open URL), so closing the browser
+  does not trap the desktop. Kills unmanaged Chrome browser processes and every
+  unapproved process with a default-deny policy (consoles, Task Manager,
   Registry tools, MMC snap-ins, script hosts, other browsers, Edge/Firefox/
   Brave/Opera/TikTok/WhatsApp/Discord/Telegram/Steam/Store/Settings/Control
-  Panel/remote tools/recorders/VPNs) and keeps `explorer.exe` closed. Only
-  Safe Learners, managed Chrome, core Windows processes and admin-approved
-  desktop apps (`approved_apps` in the signed snapshot) can run.
+  Panel/remote tools/recorders/VPNs/video players). Only Safe Learners,
+  managed Chrome, Explorer/core Windows processes and admin-approved desktop
+  apps (`approved_apps` in the signed snapshot, e.g. Microsoft Office,
+  CorelDRAW) can run.
 * Chrome policies: `URLBlocklist 1="*"`, dynamic `URLAllowlist` (landing page,
   internal schemes `about:*`, `data:*`, `blob:*`, `app://*`, allowed domains,
   temporary payment domains), `IncognitoModeAvailability=1`,
@@ -122,24 +129,39 @@ Backend integration lives in the main Scholaxia app:
   `DownloadRestrictions=3`, `PrintingEnabled=0`,
   `DefaultBrowserSettingEnabled=0`, `PasswordManagerEnabled=0`.
   Allowlist updates are written live (Chrome re-reads policies without restart).
-* OS lockdown: `DisableTaskMgr=1`, `DisableRegistryTools=1`,
-  `DisableLockWorkstation=1`, `NoRun=1`, `NoClose=1`, `NoWinKeys=1`,
-  `DisableCMD=2`, `Winlogon\Shell` → SafeLearners.exe (HKCU + HKLM),
-  `USBSTOR\Start=4` + Removable Storage `Deny_All=1` for removable disks,
-  CD/DVD and WPD/MTP phones + mounted USB drives ejected with `mountvol /P`,
-  `HiberbootEnabled=0` (Fast Startup off), `reagentc /disable`, `bcdedit
-  {default} bootmenupolicy legacy`, `recoveryenabled No`, `{bootmgr}
-  displaybootmenu no`, `SetDisplayConfig` Primary Display Only + `DisplaySwitch
-  /internal`, NTFS ACLs (SYSTEM/Admins full, Users read/execute, vault and
-  system state SYSTEM/Admins only), low-level keyboard hook blocking Alt+F4,
-  Alt+Tab, Alt+Esc, Alt+Space, Win/Win combos, Ctrl+Shift+Esc, Ctrl+Esc,
-  F11/F12, Ctrl+Shift+I, PrintScreen. On Pro/Education/Enterprise it applies
-  Shell Launcher v2 + AppLocker default-deny allow rules (Safe Learners,
-  Chrome, approved apps and core Windows processes); Windows Home uses the
-  custom shell + WMI process interceptor default-deny fallback. While ACTIVE
-  the control app is borderless, maximized, topmost, has no Min/Max/Close and
-  hides Sign Out. Deactivation or `Ctrl+Shift+Alt+U` unlocks roll back every
-  registry value, policy key, boot/recovery setting, ACL and process rule.
+* Flexible Managed Desktop OS policy: `explorer.exe` stays the shell and is
+  NOT killed. `DisableTaskMgr=1`, `DisableRegistryTools=1`,
+  `DisableLockWorkstation=1`, `NoRun=1`, `NoClose=0`, `NoWinKeys=0`,
+  `NoViewContextMenu=0`, `DisableCMD=2`, `USBSTOR\Start=4` + Removable Storage
+  `Deny_All=1` for removable disks, CD/DVD and WPD/MTP phones + mounted USB
+  drives ejected with `mountvol /P`, `HiberbootEnabled=0` (Fast Startup off),
+  `reagentc /disable`, `bcdedit {default} bootmenupolicy legacy`,
+  `recoveryenabled No`, `{bootmgr} displaybootmenu no`, `SetDisplayConfig`
+  Primary Display Only + `DisplaySwitch /internal`, NTFS ACLs (SYSTEM/Admins
+  full, Users read/execute, vault and system state SYSTEM/Admins only). The
+  low-level keyboard hook only blocks bypass keys (Ctrl+Shift+Esc, Ctrl+Esc,
+  Ctrl+Shift+I, Win+R, Win+X, Win+L); Windows key, Start menu, Alt+Tab and
+  Win+E stay available. On Pro/Education/Enterprise AppLocker default-deny
+  allows Safe Learners, Chrome, Explorer/Notepad/WordPad, approved apps and
+  core Windows processes, and removes any old Shell Launcher setting. Windows
+  Home uses the WMI process interceptor default-deny fallback.
+* **Safe shutdown/restart**: Shut Down and Restart buttons (control app +
+  study bar + optional Admin dashboard command) send a pipe command to the
+  guard, which runs `shutdown /s /t 0` or `shutdown /r /t 0` for a clean
+  Windows shutdown. `DisableLockWorkstation=1` still blocks Win+L, but the
+  Start menu power options stay enabled.
+* **File-type lock**: while ACTIVE, `HKLM\SOFTWARE\Classes\.mp4` (and
+  `.mkv .avi .mov .wmv .flv .webm .m4v .3gp`) point to the
+  `SafeLearners.BlockedVideo` handler (`SafeLearners.exe --blocked-file`),
+  which shows **Blocked by Study Policy** and logs the attempt. Video players
+  and video-file command lines are also blocked. Document types (`.doc .docx
+  .xls .xlsx .ppt .pptx .pdf .txt .rtf .csv`) keep their normal associations.
+  The old associations are backed up in `C:\ProgramData\SafeLearners\system\
+  media-assoc-backup.json` and restored on Deactivate/offline unlock/restore.
+* While ACTIVE the control app stays a normal resizable window (no borderless
+  kiosk wall), hides Sign Out and blocks window close. Deactivation or
+  `Ctrl+Shift+Alt+U` unlocks roll back every registry value, Chrome policy,
+  video association, boot/recovery setting, ACL and process rule.
 * State is kept by the service in `C:\ProgramData\SafeLearners\vault.dat`
   (DPAPI `LocalMachine` scope, SYSTEM/Administrators-only ACL). It stores
   `is_activated`, `is_monitored`, allowed domains and `approved_apps`, so a
@@ -221,10 +243,25 @@ with **Load unpacked** on a normal Chrome profile.
   polling instead of WebRTC/HLS media streaming. The backend endpoints are
   isolated so an SFU/WebRTC transport can replace frame polling without
   changing the dashboard or activation contract.
-* Shell Launcher v2 and AppLocker enforcement on Pro/Enterprise are
-  best-effort (depend on WESL WMI provider and AppLocker cmdlets being
-  present); Windows Home uses the deterministic shell replacement + process
-  killer path.
+* **Windows Home vs Pro/Enterprise caveats**:
+  * Windows Pro/Enterprise/Education: AppLocker is kernel-enforced at process
+    start, so unapproved apps are stopped before they run. Explorer stays the
+    shell and cannot bypass AppLocker or Chrome `URLBlocklist`; Chrome is
+    still restricted to the approved site list. AppLocker depends on the
+    AppLocker cmdlets/service being present (not on Windows Home).
+  * Windows Home: AppLocker is not available. App blocking relies on the WMI
+    process-start interceptor + 50/250 ms watchdog (a short flash of a blocked
+    window is possible before it is killed). Explorer stays usable, so the
+    Start menu/desktop are available; Chrome policies are still enforced by
+    Chrome Enterprise policy registry keys, and approved apps are allowed by
+    the process policy. Video file associations and process-command checks
+    work on Home and Pro; however a renamed video file or a video played
+    inside an approved app cannot be fully prevented on Home without AppLocker
+    or a kernel filter. Do not treat Home as a hard security boundary.
+  * Explorer is intentionally allowed in both editions. Bypass protection
+    comes from Chrome Enterprise policies (managed profile only for Chrome),
+    the default-deny process policy, blocked Task Manager/Registry/CMD/Run,
+    disabled USB/boot recovery, and the admin-controlled allowlists.
 * `SafeLearnersGuard.exe` was compiled and its crypto/state code was tested on
   this machine, but the live lockdown was not executed on the host machine
   (to avoid locking the developer computer). Validate the full ACTIVE → unlock
@@ -239,6 +276,8 @@ with **Load unpacked** on a normal Chrome profile.
 .venv/Scripts/python.exe -m pip install -r requirements.txt aiosqlite
 # 1. Create schema, RLS policies, append-only audit trigger and default plans
 psql "$DATABASE_URL" -f safe-learners/backend/migrations/001_sl_mvp.sql
+psql "$DATABASE_URL" -f safe-learners/backend/migrations/002_sl_approved_apps.sql
+psql "$DATABASE_URL" -f safe-learners/backend/migrations/003_sl_power_command.sql
 # 2. Configure env (see app/core/config.py):
 #    SL_ADMIN_SETUP_KEY=<strong value>      (admin self-registration header)
 #    PAYSTACK_SECRET_KEY / FLUTTERWAVE_SECRET_KEY / FLUTTERWAVE_SECRET_HASH

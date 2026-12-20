@@ -138,6 +138,8 @@ def sign_state_snapshot(
         "subscription": subscription,
         "open_url": device.pending_open_url or "",
         "open_url_id": device.pending_open_url_id or "",
+        "power_command": getattr(device, "pending_power_command", "") or "",
+        "power_command_id": getattr(device, "pending_power_command_id", "") or "",
         "issued_at": now.isoformat().replace("+00:00", "Z"),
         "expires_at": (now + timedelta(hours=24)).isoformat().replace("+00:00", "Z"),
         "nonce": secrets.token_hex(12),

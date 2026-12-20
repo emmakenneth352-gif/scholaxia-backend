@@ -3,6 +3,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Win32;
 
 namespace SafeLearners.Core;
@@ -106,12 +107,112 @@ public static class WindowsPolicies
         writer.DeleteTree(EnforcementPlanner.ChromeKeyHkcu);
     }
 
+    public static string ExplorerPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
     public static string ManagedChromeArguments(string startUrl)
     {
+        // Flexible managed browser: normal window (not kiosk) so students can
+        // minimize, switch to approved apps and work with documents.
         return $"--user-data-dir=\"{SlConstants.ChromeDataDir}\" --no-first-run --no-default-browser-check " +
-               $"--disable-features=Translate --kiosk \"{startUrl}\" --disable-pinch " +
+               $"--disable-features=Translate --start-maximized --new-window \"{startUrl}\" --disable-pinch " +
                "--allow-file-access-from-files " +
                "--overscroll-history-navigation=0 --disable-session-crashed-bubble";
+    }
+
+    // -------------------------------------------- file-type / media locking
+
+    private static string MediaBackupPath => Path.Combine(SlConstants.SystemDir, "media-assoc-backup.json");
+
+    /// <summary>Backs up the current video associations once, before ACTIVE overrides them.</summary>
+    public static void SaveMediaAssociationBackup()
+    {
+        try
+        {
+            Directory.CreateDirectory(SlConstants.SystemDir);
+            if (File.Exists(MediaBackupPath)) return;
+            var map = new Dictionary<string, string?>();
+            using var classes = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes");
+            foreach (var ext in SlConstants.VideoExtensions)
+            {
+                using var key = classes?.OpenSubKey(ext);
+                map[ext] = key?.GetValue("") as string;
+            }
+            File.WriteAllText(MediaBackupPath, JsonSerializer.Serialize(map));
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(Log, "Could not back up video associations: " + ex.Message);
+        }
+    }
+
+    /// <summary>Restores the backed-up video associations on rollback/deactivation.</summary>
+    public static void RestoreMediaAssociations()
+    {
+        try
+        {
+            if (!File.Exists(MediaBackupPath)) return;
+            var map = JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(MediaBackupPath))
+                      ?? new Dictionary<string, string?>();
+            using var classes = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes", true);
+            if (classes != null)
+            {
+                foreach (var (ext, value) in map)
+                {
+                    using var key = classes.CreateSubKey(ext, true);
+                    if (string.IsNullOrEmpty(value)) key.DeleteValue("", false);
+                    else key.SetValue("", value!, RegistryValueKind.String);
+                }
+                try { classes.DeleteSubKeyTree(SlConstants.BlockedVideoProgId, false); } catch { }
+            }
+            File.Delete(MediaBackupPath);
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(Log, "Could not restore video associations: " + ex.Message);
+        }
+    }
+
+    public static void LogBlockedMedia(string source, string detail)
+    {
+        try
+        {
+            Directory.CreateDirectory(SlConstants.LogsDir);
+            var line = $"{DateTimeOffset.UtcNow:O} [{source}] {detail}";
+            File.AppendAllText(Path.Combine(SlConstants.LogsDir, "blocked-media.log"), line + Environment.NewLine);
+        }
+        catch { }
+        SlLog.Write(Log, "Blocked by Study Policy (video): " + detail);
+    }
+
+    // --------------------------------------------------------- safe power
+
+    /// <summary>Clean Windows shutdown/restart from the guard (never a force power-off).</summary>
+    public static (bool Ok, string Message) ExecutePowerAction(string? action)
+    {
+        var a = (action ?? "").Trim().ToLowerInvariant();
+        string args = a switch
+        {
+            "shutdown" or "shut down" or "poweroff" => "/s /t 0",
+            "restart" or "reboot" => "/r /t 0",
+            _ => "",
+        };
+        if (args.Length == 0) return (false, "Unknown power action");
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown.exe", args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            SlLog.Write(Log, "Clean power action started: " + a);
+            return (true, a == "restart" ? "Restarting computer..." : "Shutting down computer...");
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(Log, "Power action failed: " + ex.Message);
+            return (false, "Could not start shutdown: " + ex.Message);
+        }
     }
 
     // --------------------------------------------------------- OS lockdown
@@ -119,6 +220,7 @@ public static class WindowsPolicies
     public static void ApplyOsLockdown(bool isHomeEdition, IEnumerable<string>? approvedApps = null, bool applyEnterprise = true)
     {
         EnsureDirectories();
+        SaveMediaAssociationBackup();
         var plan = EnforcementPlanner.BuildOsPlan(isHomeEdition, approvedApps);
         if (!applyEnterprise && !isHomeEdition)
         {
@@ -212,6 +314,7 @@ public static class WindowsPolicies
     {
         EnsureDirectories();
         ApplyPlan(EnforcementPlanner.BuildRollbackPlan());
+        RestoreMediaAssociations();
         RestoreExtendedDisplay();
 
         // Start explorer.exe if it is not running.
@@ -286,11 +389,13 @@ public static class WindowsPolicies
                 var cmd = obj["CommandLine"]?.ToString() ?? "";
                 var exe = obj["ExecutablePath"]?.ToString() ?? "";
                 if (!ProcessPolicy.IsBlocked(name, cmd, exe, approvedApps)) continue;
+                var videoBlocked = ProcessPolicy.HasBlockedVideoExtension(cmd);
                 try
                 {
                     using var proc = Process.GetProcessById(pid);
                     proc.Kill(true);
                     killed++;
+                    if (videoBlocked) LogBlockedMedia("process", $"{name}: {cmd}");
                 }
                 catch { }
             }

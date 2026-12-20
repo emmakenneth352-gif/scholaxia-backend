@@ -265,6 +265,9 @@ _SL_NEVER_ALLOW_APP_NAMES = {
     "battlenet.exe", "riotclient.exe", "roblox.exe", "robloxplayerbeta.exe",
     "minecraft.exe", "spotify.exe", "netflix.exe", "primevideo.exe", "disneyplus.exe",
     "hulu.exe", "vlc.exe", "obs64.exe", "obs32.exe", "anydesk.exe", "teamviewer.exe",
+    "wmplayer.exe", "mpv.exe", "mpc-hc.exe", "mpc-be.exe", "potplayermini.exe",
+    "kmplayer.exe", "realplayer.exe", "quicktimeplayer.exe", "video.ui.exe",
+    "microsoft.photos.exe", "photos.exe", "clipchamp.exe",
     "cmd.exe", "powershell.exe", "pwsh.exe", "taskmgr.exe", "regedit.exe", "explorer.exe",
 }
 
@@ -333,6 +336,8 @@ def _device_json(device: SLDevice, user: SLUser | None = None, allowed_count: in
         "trial_ends_at": _iso(device.trial_ends_at),
         "pending_open_url": device.pending_open_url,
         "pending_open_url_id": device.pending_open_url_id,
+        "pending_power_command": getattr(device, "pending_power_command", None),
+        "pending_power_command_id": getattr(device, "pending_power_command_id", None),
         "last_seen_at": _iso(device.last_seen_at),
         "last_ip": device.last_ip,
         "local_unlock_at": _iso(device.local_unlock_at),
@@ -480,6 +485,7 @@ class HeartbeatRequest(BaseModel):
     chrome_installed: bool | None = None
     hardware: dict | None = None
     last_open_url_id: str | None = None
+    last_power_command_id: str | None = None
     local_unlock_at: str | None = None
     tamper_events: list[dict] = Field(default_factory=list)
 
@@ -527,6 +533,10 @@ class MonitorRequest(BaseModel):
 
 class OpenUrlRequest(BaseModel):
     url: str
+
+
+class PowerCommandRequest(BaseModel):
+    command: str = Field(min_length=3, max_length=16)
 
 
 class DomainRequest(BaseModel):
@@ -1066,6 +1076,9 @@ async def sl_device_heartbeat(
     if body.last_open_url_id and body.last_open_url_id == device.pending_open_url_id:
         device.pending_open_url = None
         device.pending_open_url_id = None
+    if body.last_power_command_id and body.last_power_command_id == device.pending_power_command_id:
+        device.pending_power_command = None
+        device.pending_power_command_id = None
 
     if body.local_unlock_at and device.status == "ACTIVE":
         # Offline unlock performed locally: revoke ACTIVE server-side so the
@@ -1867,6 +1880,8 @@ async def admin_deactivate_device(
     device.status = "DEACTIVATED"
     device.is_activated = False
     device.is_monitored = False
+    device.pending_power_command = None
+    device.pending_power_command_id = None
     device.deactivated_at = now
     await _bump_policy(device)
     sessions = (
@@ -2006,6 +2021,38 @@ async def admin_open_url(
         target_type="device",
         target_id=str(device.id),
         detail={"url": url[:300]},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return await _device_response(db, device)
+
+
+@router.post("/sl/admin/devices/{device_id}/command")
+async def admin_device_command(
+    device_id: str,
+    body: PowerCommandRequest,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Queue a clean Windows shutdown or restart for an ACTIVE device."""
+    device = await _admin_device(db, device_id)
+    command = (body.command or "").strip().lower()
+    if command not in {"shutdown", "restart"}:
+        raise HTTPException(status_code=400, detail="Command must be 'shutdown' or 'restart'")
+    if device.status != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Power commands are available only while the device is ACTIVE")
+    device.pending_power_command = command
+    device.pending_power_command_id = uuid.uuid4().hex[:16]
+    await _bump_policy(device)
+    _audit(
+        db,
+        "device.power_command_queued",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="device",
+        target_id=str(device.id),
+        detail={"command": command},
         ip=_client_ip(request),
     )
     await db.commit()

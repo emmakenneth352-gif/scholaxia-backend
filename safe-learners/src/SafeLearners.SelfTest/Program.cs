@@ -152,14 +152,23 @@ internal static class Program
             writer.GetInt(EnforcementPlanner.PoliciesSystemKey, "DisableLockWorkstation") == 1);
         Check("ACTIVE blocks Run dialog (NoRun=1)",
             writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoRun") == 1);
-        Check("ACTIVE blocks window close + Windows keys (NoClose, NoWinKeys)",
-            writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoClose") == 1 &&
-            writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoWinKeys") == 1);
+        Check("ACTIVE keeps Start menu shutdown/restart and Windows keys (NoClose=0, NoWinKeys=0)",
+            writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoClose") == 0 &&
+            writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoWinKeys") == 0 &&
+            writer.GetInt(EnforcementPlanner.PoliciesExplorerKey, "NoViewContextMenu") == 0);
         Check("ACTIVE blocks CMD and batch scripts (DisableCMD=2)",
             writer.GetInt(EnforcementPlanner.PoliciesWindowsSystemKey, "DisableCMD") == 2);
-        Check("ACTIVE replaces Winlogon Shell with SafeLearners.exe (HKLM + HKCU)",
-            (writer.GetString(EnforcementPlanner.WinlogonKey, "Shell") ?? "").Contains("SafeLearners.exe") &&
-            (writer.GetString(EnforcementPlanner.HkcuWinlogonKey, "Shell") ?? "").Contains("SafeLearners.exe"));
+        Check("ACTIVE keeps explorer.exe as the shell (no custom shell wall)",
+            !(writer.GetString(EnforcementPlanner.WinlogonKey, "Shell") ?? "").Contains("SafeLearners.exe") &&
+            !(writer.GetString(EnforcementPlanner.HkcuWinlogonKey, "Shell") ?? "").Contains("SafeLearners.exe"));
+        Check("ACTIVE locks video file associations with a Study Policy blocker",
+            writer.GetString(EnforcementPlanner.ClassesKey + "\\.mp4", "") == SlConstants.BlockedVideoProgId &&
+            writer.GetString(EnforcementPlanner.ClassesKey + "\\.mkv", "") == SlConstants.BlockedVideoProgId &&
+            (writer.GetString(EnforcementPlanner.BlockedVideoKey + "\\shell\\open\\command", "") ?? "")
+                .Contains(SlConstants.BlockedFileSwitch));
+        Check("ACTIVE does not override document file associations",
+            SlConstants.DocumentExtensions.All(ext =>
+                !writer.HasValue(EnforcementPlanner.ClassesKey + "\\" + ext, "")));
 
         // ---- ACTIVE Chrome Enterprise rules
         Check("ACTIVE Chrome URLBlocklist is [*]",
@@ -194,7 +203,8 @@ internal static class Program
         Check("ACTIVE hides the boot manager menu",
             cmdText.Contains("bcdedit.exe /set {bootmgr} displaybootmenu no"));
         Check("ACTIVE forces Primary Display Only", cmdText.Contains("DisplaySwitch.exe /internal"));
-        Check("ACTIVE kills explorer.exe", cmdText.Contains("taskkill.exe /F /IM explorer.exe"));
+        Check("ACTIVE keeps explorer.exe running (flexible desktop)",
+            !cmdText.Contains("taskkill.exe /F /IM explorer.exe"));
         Check("ACTIVE sets 0ms service restart failure actions",
             cmdText.Contains("sc.exe failure SafeLearnersGuard reset= 0 actions= restart/0/restart/0/restart/0"));
         Check("ACTIVE protects binaries, vault and system folder with NTFS ACLs",
@@ -203,27 +213,29 @@ internal static class Program
             commands.Any(c => c.File == "icacls.exe" && c.Args.Contains(SlConstants.SystemDir) && !c.Args.Contains("*S-1-5-32-545")));
         var ps = DecodedPowerShell(commands);
         Check("ACTIVE ejects mounted removable drives", ps.Contains("DriveType=2") && ps.Contains("mountvol.exe"));
-        Check("ACTIVE applies AppLocker default-deny + approved app + Shell Launcher v2",
+        Check("ACTIVE applies AppLocker default-deny + approved app and removes Shell Launcher",
             ps.Contains("Set-AppLockerPolicy") && ps.Contains("WESL_UserSetting") &&
-            ps.Contains("root\\standardcimv2\\embedded") && ps.Contains("SetCustomShell") &&
-            ps.Contains("SetEnabled($true)") && ps.Contains(app) && ps.Contains("SafeLearners.exe"));
+            !ps.Contains("SetCustomShell(") && ps.Contains("SetEnabled($false)") &&
+            ps.Contains(app) && ps.Contains("explorer.exe"));
         var xml = EnforcementPlanner.BuildAppLockerXml(new[] { app });
         Check("AppLocker XML is valid default-deny exe policy",
             xml.Contains("RuleCollection Type=\"Exe\" EnforcementMode=\"Enabled\"") &&
             xml.Contains(SecurityElement.Escape(SlConstants.InstallDir + "\\*")) &&
             xml.Contains(SecurityElement.Escape(app)) &&
             xml.Contains("chrome.exe"));
-        Check("AppLocker XML does not allow CMD, PowerShell or explorer",
-            !xml.Contains("cmd.exe") && !xml.Contains("powershell.exe") && !xml.Contains("explorer.exe"));
+        Check("AppLocker XML allows explorer shell and notepad but not CMD or PowerShell",
+            xml.Contains("explorer.exe") && xml.Contains("notepad.exe") &&
+            !xml.Contains("cmd.exe") && !xml.Contains("powershell.exe"));
 
         // ---- Windows Home fallback: no AppLocker/Shell Launcher, shell + interceptor still lock
         var homeCommands = new List<PolicyCommand>();
         EnforcementPlanner.BuildActivePlan(true, new[] { "khanacademy.org" }, null, new[] { app })
             .Apply(new InMemoryRegistryWriter(), homeCommands.Add);
         var homePs = DecodedPowerShell(homeCommands);
-        Check("Windows Home plan skips AppLocker/Shell Launcher but keeps shell, USB, ACL locks",
+        Check("Windows Home plan skips AppLocker/Shell Launcher but keeps USB, ACL and media locks",
             !homePs.Contains("Set-AppLockerPolicy") && !homePs.Contains("WESL_UserSetting") &&
-            JoinCommands(homeCommands).Contains("reagentc.exe /disable"));
+            JoinCommands(homeCommands).Contains("reagentc.exe /disable") &&
+            homeCommands.Count > 0);
 
         // ---- Default-deny process policy
         var blocked = new[]
@@ -231,10 +243,10 @@ internal static class Program
             "cmd.exe", "powershell.exe", "pwsh.exe", "wt.exe", "WindowsTerminal.exe", "conhost.exe",
             "taskmgr.exe", "regedit.exe", "reg.exe", "mmc.exe", "gpedit.msc", "secpol.msc",
             "compmgmt.msc", "devmgmt.msc", "msconfig.exe", "control.exe", "SystemSettings.exe",
-            "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "explorer.exe",
+            "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
             "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "tiktok.exe", "whatsapp.exe",
             "discord.exe", "telegram.exe", "steam.exe", "WinStore.App.exe", "TeamViewer.exe",
-            "obs64.exe", "unknown-app.exe",
+            "obs64.exe", "wmplayer.exe", "mpv.exe", "Video.UI.exe", "Clipchamp.exe", "unknown-app.exe",
         };
         foreach (var name in blocked)
             Check("process blocker kills " + name,
@@ -251,6 +263,20 @@ internal static class Program
             ProcessPolicy.IsBlocked("SafeLearners.exe", null, @"C:\Temp\SafeLearners.exe", new[] { app }) &&
             ProcessPolicy.IsBlocked("SafeLearnersGuard.exe", "--session", @"C:\Temp\SafeLearnersGuard.exe", new[] { app }) &&
             ProcessPolicy.IsBlocked("SafeLearners_EmergencyRestore.exe", null, @"C:\Temp\SafeLearners_EmergencyRestore.exe", new[] { app }));
+        Check("process blocker allows explorer.exe and notepad.exe at Windows paths",
+            !ProcessPolicy.IsBlocked("explorer.exe", null, @"C:\Windows\explorer.exe", new[] { app }) &&
+            !ProcessPolicy.IsBlocked("explorer.exe", null, null, new[] { app }) &&
+            !ProcessPolicy.IsBlocked("notepad.exe", null, @"C:\Windows\System32\notepad.exe", new[] { app }) &&
+            ProcessPolicy.IsBlocked("explorer.exe", null, @"C:\Temp\explorer.exe", new[] { app }));
+        Check("process blocker blocks video files in command lines but allows documents",
+            ProcessPolicy.IsBlocked("wmplayer.exe", "wmplayer.exe \"C:\\Videos\\clip.mp4\"", @"C:\Program Files\Windows Media Player\wmplayer.exe", new[] { app }) &&
+            ProcessPolicy.HasBlockedVideoExtension("notepad.exe \"C:\\Videos\\movie.mkv\"") &&
+            ProcessPolicy.IsBlocked("notepad.exe", "notepad.exe \"C:\\Videos\\movie.mkv\"", @"C:\Windows\System32\notepad.exe", new[] { app }) &&
+            !ProcessPolicy.IsBlocked("notepad.exe", "notepad.exe \"C:\\Docs\\essay.docx\"", @"C:\Windows\System32\notepad.exe", new[] { app }));
+        Check("process blocker allows approved Office/CorelDRAW apps and blocks unapproved copies",
+            !ProcessPolicy.IsBlocked("WINWORD.EXE", null, @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE", new[] { @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE" }) &&
+            !ProcessPolicy.IsBlocked("CorelDRW.exe", null, @"C:\Program Files\Corel\CorelDRAW Graphics Suite 2024\Programs64\CorelDRW.exe", new[] { @"C:\Program Files\Corel\CorelDRAW Graphics Suite 2024\Programs64\CorelDRW.exe" }) &&
+            ProcessPolicy.IsBlocked("WINWORD.EXE", null, @"C:\Temp\WINWORD.EXE", new[] { @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE" }));
         Check("process blocker allows core Windows processes",
             !ProcessPolicy.IsBlocked("svchost.exe", null, null, new[] { app }) &&
             !ProcessPolicy.IsBlocked("dwm.exe", null, null, new[] { app }) &&
@@ -275,10 +301,11 @@ internal static class Program
         Check("process blocker kills Chrome with a spoofed managed path in another argument",
             ProcessPolicy.IsBlocked("chrome.exe", "chrome.exe --user-data-dir=\"C:\\Temp\\Personal\" --flag=\"C:\\ProgramData\\SafeLearners\\ChromeData\"", null, new[] { app }));
         var chromeArgs = WindowsPolicies.ManagedChromeArguments(SlConstants.StudyHomeUrl);
-        Check("managed Chrome uses the managed profile and allows local study-home sync",
+        Check("managed Chrome uses the managed profile as a normal resizable window (no kiosk)",
             chromeArgs.Contains("--user-data-dir=\"" + SlConstants.ChromeDataDir + "\"") &&
             chromeArgs.Contains("--allow-file-access-from-files") &&
-            chromeArgs.Contains("--kiosk"));
+            chromeArgs.Contains("--start-maximized") &&
+            !chromeArgs.Contains("--kiosk"));
 
         // ---- live allowlist sync (within 3s heartbeat cycle)
         var live = new InMemoryRegistryWriter();
@@ -339,6 +366,10 @@ internal static class Program
         Check("rollback restores explorer.exe shell (HKLM + HKCU)",
             writer.GetString(EnforcementPlanner.WinlogonKey, "Shell") == "explorer.exe" &&
             writer.GetString(EnforcementPlanner.HkcuWinlogonKey, "Shell") == "explorer.exe");
+        Check("rollback removes video file lock and blocked-file handler",
+            !writer.HasKey(EnforcementPlanner.BlockedVideoKey) &&
+            !writer.HasValue(EnforcementPlanner.ClassesKey + "\\.mp4", "") &&
+            !writer.HasValue(EnforcementPlanner.ClassesKey + "\\.mkv", ""));
         var rbText = JoinCommands(rollbackCommands);
         Check("rollback re-enables Windows Recovery (reagentc /enable)", rbText.Contains("reagentc.exe /enable"));
         Check("rollback restores normal boot menu and recovery",

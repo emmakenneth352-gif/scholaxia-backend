@@ -29,7 +29,7 @@ public sealed partial class MainForm
     private Label _pageTitle = null!, _pageSub = null!, _sideName = null!, _sideEmail = null!;
     private InfoPill _subPill = null!;
     private Label _monitorBadge = null!;
-    private RoundedButton _openBrowserBtn = null!, _minimizeBtn = null!;
+    private RoundedButton _openBrowserBtn = null!, _minimizeBtn = null!, _shutdownBtn = null!, _restartBtn = null!;
     private RoundedPanel _toastPanel = null!;
     private Label _bottomStatus = null!;
     private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 5500 };
@@ -683,12 +683,30 @@ public sealed partial class MainForm
             Font = UiTheme.F(8.8f, FontStyle.Bold), Margin = new Padding(8, 5, 0, 4), Visible = false,
         };
         _minimizeBtn.Click += (_, _) => WindowState = FormWindowState.Minimized;
+        _shutdownBtn = new RoundedButton
+        {
+            Size = new Size(108, 38), Radius = 9, BackColor = Color.White, ForeColor = UiTheme.Ink,
+            BorderColor = UiTheme.Line, BorderWidth = 1, HoverColor = UiTheme.SoftGreen,
+            Text = "Shut Down", Glyph = "\uE7E8", GlyphSize = 9f, GlyphLeft = 12,
+            Font = UiTheme.F(8.8f, FontStyle.Bold), Margin = new Padding(8, 5, 0, 4), Visible = false,
+        };
+        _shutdownBtn.Click += (_, _) => RequestPower("shutdown");
+        _restartBtn = new RoundedButton
+        {
+            Size = new Size(96, 38), Radius = 9, BackColor = Color.White, ForeColor = UiTheme.Ink,
+            BorderColor = UiTheme.Line, BorderWidth = 1, HoverColor = UiTheme.SoftGreen,
+            Text = "Restart", Glyph = "\uE72C", GlyphSize = 9f, GlyphLeft = 12,
+            Font = UiTheme.F(8.8f, FontStyle.Bold), Margin = new Padding(8, 5, 0, 4), Visible = false,
+        };
+        _restartBtn.Click += (_, _) => RequestPower("restart");
         _topRightFlow.Controls.Add(gear);
         _topRightFlow.Controls.Add(bell);
         _topRightFlow.Controls.Add(_subPill);
         _topRightFlow.Controls.Add(_monitorBadge);
         _topRightFlow.Controls.Add(_openBrowserBtn);
         _topRightFlow.Controls.Add(_minimizeBtn);
+        _topRightFlow.Controls.Add(_shutdownBtn);
+        _topRightFlow.Controls.Add(_restartBtn);
         _topRightFlow.SizeChanged += (_, _) => PositionTopRight();
         _topbar.Controls.Add(_topRightFlow);
 

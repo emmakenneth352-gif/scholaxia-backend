@@ -14,8 +14,13 @@ ISS = os.path.join(ROOT, "safe-learners", "installer", "SafeLearners.iss")
 ADMIN_JS = os.path.join(ROOT, "static", "safe-learners-admin", "mvp.js")
 ADMIN_HTML = os.path.join(ROOT, "static", "safe-learners-admin", "mvp.html")
 MIGRATION = os.path.join(ROOT, "safe-learners", "backend", "migrations", "002_sl_approved_apps.sql")
+MIGRATION_POWER = os.path.join(ROOT, "safe-learners", "backend", "migrations", "003_sl_power_command.sql")
 PLANNER = os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Core", "EnforcementPlan.cs")
 CONSTANTS = os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Core", "Constants.cs")
+CONTROL_UI = os.path.join(ROOT, "safe-learners", "src", "SafeLearners.ControlApp", "MainForm.Ui.cs")
+CONTROL_FORM = os.path.join(ROOT, "safe-learners", "src", "SafeLearners.ControlApp", "MainForm.cs")
+SESSION_AGENT = os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Guard", "SessionAgent.cs")
+BACKEND = os.path.join(ROOT, "app", "routers", "sl_mvp.py")
 
 failures = []
 
@@ -84,6 +89,40 @@ def main():
           "IsManagedChromeCommandLine" in planner and
           "--user-data-dir=" in planner and
           "cmd.Contains(managedChromeDataDir" not in planner)
+
+    # Flexible Managed Desktop + safe power + video lock contract.
+    check("planner keeps explorer.exe usable (no explorer kill, no custom shell)",
+          "taskkill.exe\", \"/F /IM explorer.exe" not in planner and
+          "SetCustomShell(" not in planner and
+          "%WINDIR%\\explorer.exe" in planner)
+    check("planner defines video file lock and document list",
+          "BuildVideoLockValues" in planner and "BlockedVideoProgId" in planner and
+          ".mp4" in constants and ".docx" in constants)
+    session_agent = open(SESSION_AGENT, encoding="utf-8").read()
+    control_ui = open(CONTROL_UI, encoding="utf-8").read()
+    control_form = open(CONTROL_FORM, encoding="utf-8").read()
+    guard_engine = open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Guard", "GuardEngine.cs"), encoding="utf-8").read()
+    check("guard has clean shutdown/restart pipe command",
+          "PipeCommands.Power" in session_agent and "PipeCommands.Power" in guard_engine)
+    check("desktop UI has Shut Down and Restart actions",
+          "Shut Down" in control_ui and "Restart" in control_ui and
+          "RequestPower" in control_form)
+    check("study bar has Shut Down, Restart and Browser buttons",
+          "Shut Down" in session_agent and "Restart" in session_agent and "Browser" in session_agent)
+    check("desktop app shows Blocked by Study Policy for video files",
+          "Blocked by Study Policy" in open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.ControlApp", "Program.cs"), encoding="utf-8").read())
+    check("admin dashboard offers power commands and suite presets",
+          "/command" in js and "data-action=\"power\"" in js and "appPreset" in js and "CorelDRAW" in js and "Microsoft Word" in js)
+    migration_power = open(MIGRATION_POWER, encoding="utf-8").read()
+    check("migration 003 adds pending power command columns",
+          "pending_power_command" in migration_power and "pending_power_command_id" in migration_power)
+    backend = open(BACKEND, encoding="utf-8").read()
+    check("backend queues admin shutdown/restart and clears it on ack",
+          "/sl/admin/devices/{device_id}/command" in backend and
+          "last_power_command_id" in backend and
+          "device.power_command_queued" in backend)
+    check("backend refuses to approve video player apps",
+          "wmplayer.exe" in backend and "clipchamp.exe" in backend)
 
     print()
     if failures:

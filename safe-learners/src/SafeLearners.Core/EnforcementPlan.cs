@@ -172,6 +172,8 @@ public static class EnforcementPlanner
     public static string WinlogonKey => Hklm + SlConstants.WinlogonKey;
     public static string HkcuWinlogonKey => Hkcu + SlConstants.HkcuWinlogonKey;
     public static string UsbStorKey => Hklm + SlConstants.UsbStorKey;
+    public static string ClassesKey => Hklm + "SOFTWARE\\Classes";
+    public static string BlockedVideoKey => ClassesKey + "\\" + SlConstants.BlockedVideoProgId;
 
     public static string EncodePowerShell(string script) =>
         Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
@@ -257,20 +259,18 @@ public static class EnforcementPlanner
             new(PoliciesSystemKey, "DisableTaskMgr", RegistryValueKind.DWord, 1),
             new(PoliciesSystemKey, "DisableRegistryTools", RegistryValueKind.DWord, 1),
             new(PoliciesSystemKey, "DisableLockWorkstation", RegistryValueKind.DWord, 1),
-            // Run dialog, close, Windows keys, context menu
+            // Flexible managed desktop: keep Start menu, Windows key and
+            // shutdown/restart available. Only the Run dialog stays blocked.
             new(PoliciesExplorerKey, "NoRun", RegistryValueKind.DWord, 1),
-            new(PoliciesExplorerKey, "NoClose", RegistryValueKind.DWord, 1),
-            new(PoliciesExplorerKey, "NoWinKeys", RegistryValueKind.DWord, 1),
-            new(PoliciesExplorerKey, "NoViewContextMenu", RegistryValueKind.DWord, 1),
+            new(PoliciesExplorerKey, "NoClose", RegistryValueKind.DWord, 0),
+            new(PoliciesExplorerKey, "NoWinKeys", RegistryValueKind.DWord, 0),
+            new(PoliciesExplorerKey, "NoViewContextMenu", RegistryValueKind.DWord, 0),
             // Disable both interactive CMD and batch scripts
             new(PoliciesWindowsSystemKey, "DisableCMD", RegistryValueKind.DWord, 2),
             // USB mass storage blocked (keyboard and mouse keep working)
             new(UsbStorKey, "Start", RegistryValueKind.DWord, 4),
             // Fast Startup disabled so every power cycle runs the guard first
             new(PowerKey, "HiberbootEnabled", RegistryValueKind.DWord, 0),
-            // Custom shell (Home fallback + Pro/Education/Enterprise fallback)
-            new(WinlogonKey, "Shell", RegistryValueKind.String, control),
-            new(HkcuWinlogonKey, "Shell", RegistryValueKind.String, control),
             // Removable storage access deny (USB disks, CD/DVD, WPD/MTP phones)
             new(RemovableStorageKey, "Deny_All", RegistryValueKind.DWord, 1),
         };
@@ -278,6 +278,26 @@ public static class EnforcementPlanner
         {
             values.Add(new PolicyValue(RemovableStorageKey + "\\" + guid, "Deny_All",
                 RegistryValueKind.DWord, 1));
+        }
+        values.AddRange(BuildVideoLockValues());
+        return values;
+    }
+
+    /// <summary>
+    /// File-type lock while ACTIVE: documents keep their normal handlers, but
+    /// double-clicking a video file opens the Safe Learners blocker message.
+    /// WindowsPolicies backs up the old associations and restores them on rollback.
+    /// </summary>
+    public static List<PolicyValue> BuildVideoLockValues()
+    {
+        var values = new List<PolicyValue>();
+        var handler = "\"" + SlConstants.ControlAppPath + "\" " + SlConstants.BlockedFileSwitch + " \"%1\"";
+        values.Add(new PolicyValue(BlockedVideoKey, "", RegistryValueKind.String, "Video file (blocked by Safe Learners)"));
+        values.Add(new PolicyValue(BlockedVideoKey + "\\DefaultIcon", "", RegistryValueKind.String, "%SystemRoot%\\System32\\shell32.dll,4"));
+        values.Add(new PolicyValue(BlockedVideoKey + "\\shell\\open\\command", "", RegistryValueKind.String, handler));
+        foreach (var ext in SlConstants.VideoExtensions)
+        {
+            values.Add(new PolicyValue(ClassesKey + "\\" + ext, "", RegistryValueKind.String, SlConstants.BlockedVideoProgId));
         }
         return values;
     }
@@ -318,7 +338,6 @@ public static class EnforcementPlanner
         var apps = (approvedApps ?? Array.Empty<string>()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
         var cmds = new List<PolicyCommand>
         {
-            new("taskkill.exe", "/F /IM explorer.exe", 8000),
             new("reagentc.exe", "/disable", 15000),
             new("bcdedit.exe", "/set {default} bootmenupolicy legacy", 10000),
             new("bcdedit.exe", "/set {default} recoveryenabled No", 10000),
@@ -382,6 +401,9 @@ public static class EnforcementPlanner
         plan.DeleteTrees.Add(ChromeKeyWow);
         plan.DeleteTrees.Add(ChromeKeyHkcu);
         plan.DeleteTrees.Add(RemovableStorageKey);
+        plan.DeleteTrees.Add(BlockedVideoKey);
+        foreach (var ext in SlConstants.VideoExtensions)
+            plan.DeleteValues.Add((ClassesKey + "\\" + ext, ""));
 
         plan.SetValues.AddRange(new[]
         {
@@ -414,6 +436,7 @@ public static class EnforcementPlanner
         AddAppLockerRule(sb, "Administrators", "S-1-5-32-544", "*");
         AddAppLockerRule(sb, "SYSTEM", "S-1-5-18", "*");
         AddAppLockerRule(sb, "Safe Learners", "S-1-1-0", SlConstants.InstallDir + "\\*");
+        AddAppLockerRule(sb, "Windows Explorer shell", "S-1-1-0", @"%WINDIR%\explorer.exe");
         AddAppLockerRule(sb, "Google Chrome x64", "S-1-1-0", @"C:\Program Files\Google\Chrome\Application\chrome.exe");
         AddAppLockerRule(sb, "Google Chrome x86", "S-1-1-0", @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe");
         AddAppLockerRule(sb, "Google Chrome per-user", "S-1-1-0", @"C:\Users\*\AppData\Local\Google\Chrome\Application\chrome.exe");
@@ -444,7 +467,7 @@ public static class EnforcementPlanner
         "spoolsv.exe", "audiodg.exe", "SecurityHealthService.exe", "SecurityHealthSystray.exe",
         "MsMpEng.exe", "NisSrv.exe", "backgroundTaskHost.exe", "SearchHost.exe",
         "TextInputHost.exe", "LockApp.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
-        "ApplicationFrameHost.exe",
+        "ApplicationFrameHost.exe", "notepad.exe", "wordpad.exe",
     };
 
     private static void AddAppLockerRule(StringBuilder sb, string name, string sid, string path)
@@ -460,22 +483,20 @@ public static class EnforcementPlanner
     public static string BuildEnterpriseLockdownScript(IEnumerable<string>? approvedApps = null)
     {
         var xml = BuildAppLockerXml(approvedApps).Replace("'@", "' @");
-        var shell = SlConstants.ControlAppPath.Replace("'", "''");
         return $@"
 $ErrorActionPreference = 'SilentlyContinue'
 $xml = @'
 {xml}
 '@
 try {{ Set-AppLockerPolicy -XmlPolicy $xml -ErrorAction SilentlyContinue }} catch {{}}
-$shell = '{shell}'
+# Flexible managed desktop: do NOT replace explorer.exe with a custom shell.
+# Remove any Shell Launcher setting left by an older build.
 try {{
-  $user = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
-  if ($user) {{
-    $sid = (New-Object System.Security.Principal.NTAccount($user)).Translate([System.Security.Principal.SecurityIdentifier]).Value
-    $cls = [wmiclass]'\\localhost\root\standardcimv2\embedded:WESL_UserSetting'
-    $res = $cls.SetCustomShell($sid, $shell, $null, $null, 0)
-    if ($res.ReturnValue -eq 0) {{ $cls.SetEnabled($true) | Out-Null }}
-  }}
+  $ns = 'root\standardcimv2\embedded'
+  $cls = [wmiclass]'\\localhost\root\standardcimv2\embedded:WESL_UserSetting'
+  $all = Get-CimInstance -Namespace $ns -ClassName WESL_UserSetting -ErrorAction SilentlyContinue
+  foreach ($s in $all) {{ try {{ $cls.RemoveCustomShell($s.Sid) | Out-Null }} catch {{}} }}
+  try {{ $cls.SetEnabled($false) | Out-Null }} catch {{}}
 }} catch {{}}
 ";
     }
@@ -512,7 +533,8 @@ public static class ProcessPolicy
         "WmiPrvSE", "unsecapp", "spoolsv", "audiodg", "SecurityHealthService",
         "SecurityHealthSystray", "MsMpEng", "NisSrv", "backgroundTaskHost",
         "SearchHost", "TextInputHost", "LockApp", "ShellExperienceHost",
-        "StartMenuExperienceHost", "ApplicationFrameHost",
+        "StartMenuExperienceHost", "ApplicationFrameHost", "explorer",
+        "notepad", "wordpad",
     };
 
     /// <summary>
@@ -540,9 +562,21 @@ public static class ProcessPolicy
             "facebook", "messenger", "reddit", "pinterest", "threads", "linkedin", "tumblr",
             "epicgameslauncher", "battlenet", "riotclient", "roblox", "robloxplayerbeta",
             "minecraft", "spotify", "netflix", "primevideo", "disneyplus", "hulu",
+            "wmplayer", "mpv", "mpc-hc", "mpc-be", "potplayermini", "potplayermini64",
+            "kmplayer", "gom", "realplayer", "quicktimeplayer", "video.ui",
+            "microsoft.photos", "photos", "clipchamp", "movies", "films",
         })
             set.Add(name);
         return set;
+    }
+
+    /// <summary>True when a command line references a video file that must stay locked.</summary>
+    public static bool HasBlockedVideoExtension(string? commandLine)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return false;
+        return Regex.IsMatch(commandLine,
+            @"\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp)(\s|""|$|[?#])",
+            RegexOptions.IgnoreCase);
     }
 
     public static string NormalizeName(string? processName)
@@ -612,6 +646,9 @@ public static class ProcessPolicy
             return !IsManagedChromeCommandLine(cmd, managedChromeDataDir);
         }
 
+        // Video files are locked while ACTIVE (process/handler check).
+        if (HasBlockedVideoExtension(commandLine)) return true;
+
         // Hard deny: browsers, social media, games and system tools cannot be
         // approved. Managed Chrome is handled above and stays the only browser.
         if (NeverAllow.Contains(name)) return true;
@@ -635,6 +672,7 @@ public static class ProcessPolicy
         var path = NormalizePath(executablePath);
         var windows = NormalizePath(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         if (windows.Length == 0) windows = @"C:\Windows";
+        if (string.Equals(path, windows + @"\explorer.exe", StringComparison.OrdinalIgnoreCase)) return true;
         var roots = new[]
         {
             windows + @"\System32\",

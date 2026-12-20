@@ -115,6 +115,8 @@ public sealed class StateSnapshot
     [JsonPropertyName("subscription")] public SubscriptionInfo? Subscription { get; set; }
     [JsonPropertyName("open_url")] public string OpenUrl { get; set; } = "";
     [JsonPropertyName("open_url_id")] public string OpenUrlId { get; set; } = "";
+    [JsonPropertyName("power_command")] public string PowerCommand { get; set; } = "";
+    [JsonPropertyName("power_command_id")] public string PowerCommandId { get; set; } = "";
     [JsonPropertyName("issued_at")] public string IssuedAt { get; set; } = "";
     [JsonPropertyName("expires_at")] public string ExpiresAt { get; set; } = "";
     [JsonPropertyName("nonce")] public string Nonce { get; set; } = "";
@@ -188,6 +190,8 @@ public sealed class GuardState
     [JsonPropertyName("issued_at")] public string IssuedAt { get; set; } = "";
     [JsonPropertyName("open_url")] public string OpenUrl { get; set; } = "";
     [JsonPropertyName("open_url_id")] public string OpenUrlId { get; set; } = "";
+    [JsonPropertyName("power_command")] public string PowerCommand { get; set; } = "";
+    [JsonPropertyName("power_command_id")] public string PowerCommandId { get; set; } = "";
     [JsonPropertyName("local_unlock_at")] public string? LocalUnlockAt { get; set; }
     [JsonPropertyName("used_ticket_ids")] public List<string> UsedTicketIds { get; set; } = new();
     [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
@@ -207,6 +211,7 @@ public static class PipeCommands
     public const string PaymentSession = "PAYMENT_SESSION";
     public const string ClearPaymentSession = "CLEAR_PAYMENT_SESSION";
     public const string DeactivateLocal = "DEACTIVATE_LOCAL";
+    public const string Power = "POWER";
 }
 
 public sealed class PipeRequest
@@ -217,6 +222,7 @@ public sealed class PipeRequest
     [JsonPropertyName("pin")] public string? Pin { get; set; }
     [JsonPropertyName("domains")] public List<string>? Domains { get; set; }
     [JsonPropertyName("expires_epoch")] public long ExpiresEpoch { get; set; }
+    [JsonPropertyName("action")] public string? Action { get; set; }
 }
 
 public sealed class PipeResponse

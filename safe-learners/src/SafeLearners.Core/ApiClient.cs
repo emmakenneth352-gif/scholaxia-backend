@@ -185,7 +185,7 @@ public sealed class SlApiClient
 
     public Task<DeviceResponse> GetStatusAsync() => SendAsync<DeviceResponse>(HttpMethod.Get, "/api/sl/device/status");
 
-    public Task<DeviceResponse> HeartbeatAsync(HardwareProfile hw, string? lastOpenUrlId = null, string? localUnlockAt = null, List<object>? tamperEvents = null)
+    public Task<DeviceResponse> HeartbeatAsync(HardwareProfile hw, string? lastOpenUrlId = null, string? localUnlockAt = null, List<object>? tamperEvents = null, string? lastPowerCommandId = null)
         => SendAsync<DeviceResponse>(HttpMethod.Post, "/api/sl/device/heartbeat", new
         {
             device_uid = DeviceUid,
@@ -197,6 +197,7 @@ public sealed class SlApiClient
             last_open_url_id = lastOpenUrlId,
             local_unlock_at = localUnlockAt,
             tamper_events = tamperEvents,
+            last_power_command_id = lastPowerCommandId,
         });
 
     public Task<JsonElement> SendTamperAsync(IEnumerable<object> events)

@@ -146,7 +146,7 @@ internal sealed class SessionContext : ApplicationContext
         if (_state == null) return;
         if (_bar == null || _bar.IsDisposed)
         {
-            _bar = new StudyBarForm(_state, OnSiteClicked, OnBuyPlanClicked, OpenControlApp);
+            _bar = new StudyBarForm(_state, OnSiteClicked, OnBuyPlanClicked, OpenControlApp, OnBrowserClicked);
             _bar.Show();
         }
     }
@@ -157,11 +157,20 @@ internal sealed class SessionContext : ApplicationContext
         _bar.UpdateState(_state);
     }
 
+    private void OnBrowserClicked()
+    {
+        var allowed = _state?.AllowedSites ?? new List<string>();
+        OnSiteClicked(allowed.Count > 0 ? allowed[0] : SlConstants.StudyHomeUrl);
+    }
+
     private void OnSiteClicked(string domain)
     {
         var profile = Hardware.GetProfile();
         if (string.IsNullOrEmpty(profile.ChromePath)) return;
-        var url = domain.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? domain : "https://" + domain;
+        var url = domain.StartsWith("http", StringComparison.OrdinalIgnoreCase) ||
+                  domain.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            ? domain
+            : "https://" + domain;
         try
         {
             var args = WindowsPolicies.ManagedChromeArguments(url);
@@ -253,21 +262,15 @@ internal sealed class SessionContext : ApplicationContext
             return (IntPtr)1;
         }
 
+        // Flexible managed desktop: Windows key, Start menu, Alt+Tab, Win+E
+        // (File Explorer), F11/F12 and normal navigation stay available.
+        // Only bypass tools and the Run/lock shortcuts are blocked.
         var block = false;
-        // Windows keys
-        if (vk is 0x5B or 0x5C) block = true;
-        // Alt+F4, Alt+Tab, Alt+Esc, Alt+Space
-        if (alt && vk is 0x73 or 0x09 or 0x1B or 0x20) block = true;
-        // Win+R, Win+D, Win+E, Win+Tab, Win+X (and other Win shortcuts)
-        if (ctrl && shift && vk == 0x1B) block = true; // Ctrl+Shift+Esc
-        if (ctrl && vk == 0x1B) block = true; // Ctrl+Esc
+        if (ctrl && shift && vk == 0x1B) block = true; // Ctrl+Shift+Esc (Task Manager)
+        if (ctrl && vk == 0x1B) block = true; // Ctrl+Esc (Start bypass)
         if (ctrl && shift && vk == 0x49) block = true; // Ctrl+Shift+I (DevTools)
-        if (vk is 0x7A or 0x7B) block = true; // F11, F12
-        if (vk is 0x2C or 0x5D) block = true; // PrintScreen, Apps key
-        // Win-key combinations arrive as the second key with the Win key held,
-        // or as LWIN down; check left/right win state.
         var winDown = IsDown(0x5B) || IsDown(0x5C);
-        if (winDown) block = true;
+        if (winDown && vk is 0x52 or 0x58 or 0x4C) block = true; // Win+R, Win+X, Win+L
 
         if (block)
         {
@@ -309,6 +312,9 @@ internal sealed class StudyBarForm : Form
     private readonly Label _title;
     private readonly Button _buy;
     private readonly Button _openApp;
+    private readonly Button _browser;
+    private readonly Button _shutdown;
+    private readonly Button _restart;
     private GuardState _state;
     private string _siteSignature = "";
 
@@ -316,7 +322,7 @@ internal sealed class StudyBarForm : Form
     private static readonly Color Mint = Color.FromArgb(143, 227, 176);
     private static readonly Color White = Color.White;
 
-    public StudyBarForm(GuardState state, Action<string> onSite, Action onBuy, Action onOpenApp)
+    public StudyBarForm(GuardState state, Action<string> onSite, Action onBuy, Action onOpenApp, Action onBrowser)
     {
         _state = state;
         FormBorderStyle = FormBorderStyle.None;
@@ -335,7 +341,7 @@ internal sealed class StudyBarForm : Form
         _openApp = new Button
         {
             Text = "Safe Learners",
-            Width = 120,
+            Width = 108,
             Height = 28,
             Top = 6,
             Left = 8,
@@ -348,25 +354,41 @@ internal sealed class StudyBarForm : Form
         _openApp.Click += (_, _) => onOpenApp();
         Controls.Add(_openApp);
 
+        _browser = new Button
+        {
+            Text = "Browser",
+            Width = 84,
+            Height = 28,
+            Top = 6,
+            Left = 122,
+            BackColor = Color.FromArgb(20, 83, 65),
+            ForeColor = White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+        };
+        _browser.FlatAppearance.BorderColor = Color.FromArgb(50, 120, 95);
+        _browser.Click += (_, _) => onBrowser();
+        Controls.Add(_browser);
+
         _title = new Label
         {
             Text = "Study Mode",
             AutoSize = false,
-            Width = 196,
+            Width = 96,
             Height = 40,
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(4, 0, 0, 0),
             ForeColor = Mint,
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Location = new Point(136, 0),
+            Location = new Point(212, 0),
         };
         Controls.Add(_title);
 
         _sitePanel = new FlowLayoutPanel
         {
-            Location = new Point(340, 4),
+            Location = new Point(310, 4),
             Height = 32,
-            Width = Math.Max(160, Width - 720),
+            Width = Math.Max(120, Width - 310 - 512),
             WrapContents = false,
             AutoScroll = true,
             BackColor = Forest,
@@ -376,24 +398,58 @@ internal sealed class StudyBarForm : Form
         _badge = new Label
         {
             AutoSize = false,
-            Width = 250,
+            Width = 206,
             Height = 40,
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(255, 210, 150),
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             Text = "",
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
         };
-        _badge.Location = new Point(Width - 250 - 180, 0);
+        _badge.Location = new Point(Width - 206 - 302, 0);
         Controls.Add(_badge);
+
+        _shutdown = new Button
+        {
+            Text = "Shut Down",
+            Width = 80,
+            Height = 28,
+            Top = 6,
+            Left = Width - 206 - 94,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.FromArgb(20, 83, 65),
+            ForeColor = White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+        };
+        _shutdown.FlatAppearance.BorderColor = Color.FromArgb(50, 120, 95);
+        _shutdown.Click += (_, _) => RequestPower("shutdown");
+        Controls.Add(_shutdown);
+
+        _restart = new Button
+        {
+            Text = "Restart",
+            Width = 70,
+            Height = 28,
+            Top = 6,
+            Left = Width - 206 - 16,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.FromArgb(20, 83, 65),
+            ForeColor = White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+        };
+        _restart.FlatAppearance.BorderColor = Color.FromArgb(50, 120, 95);
+        _restart.Click += (_, _) => RequestPower("restart");
+        Controls.Add(_restart);
 
         _buy = new Button
         {
             Text = "Buy Plan",
-            Width = 140,
+            Width = 122,
             Height = 28,
             Top = 6,
-            Left = Width - 150,
+            Left = Width - 130,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             BackColor = Mint,
             ForeColor = Color.FromArgb(6, 38, 28),
@@ -409,11 +465,32 @@ internal sealed class StudyBarForm : Form
         UpdateState(state);
     }
 
+    private void RequestPower(string action)
+    {
+        var label = action == "restart" ? "restart" : "shut down";
+        var answer = MessageBox.Show(
+            "Do you want to " + label + " this computer now?\n\nSave your work first. Windows will close safely.",
+            "Safe Learners", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+        var resp = GuardPipeClient.Send(new PipeRequest { Cmd = PipeCommands.Power, Action = action }, 1500);
+        if (!resp.Ok)
+            MessageBox.Show(resp.Error ?? "Could not start power action.", "Safe Learners",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
     public void UpdateState(GuardState state)
     {
         _state = state;
         var screen = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-        if (Width != screen.Width) Width = screen.Width;
+        if (Width != screen.Width)
+        {
+            Width = screen.Width;
+            _sitePanel.Width = Math.Max(120, Width - 310 - 512);
+            _badge.Left = Width - 206 - 302;
+            _shutdown.Left = Width - 206 - 94;
+            _restart.Left = Width - 206 - 16;
+            _buy.Left = Width - 130;
+        }
         var sites = state.AllowedSites ?? new List<string>();
         // Non-dismissible live monitoring badge.
         _badge.Text = state.IsMonitored ? "● Monitored Study Session Active" : "Study session active";

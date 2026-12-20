@@ -130,6 +130,8 @@ class SLDevice(Base):
 
     pending_open_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     pending_open_url_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pending_power_command: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    pending_power_command_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     hardware_info: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
