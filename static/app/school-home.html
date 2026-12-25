@@ -25,17 +25,6 @@ img{max-width:100%;display:block}
 .kicker:after{content:"";width:34px;height:1.5px;background:var(--gold2);display:inline-block}
 .serif{font-family:'Playfair Display',Georgia,serif}
 
-/* ── TOP BAR ── */
-.topstrip{background:var(--navy3);color:#d7e0f5;font-size:12.5px}
-.topstrip .wrap{display:flex;align-items:center;gap:22px;min-height:40px;flex-wrap:wrap;padding-top:5px;padding-bottom:5px}
-.topstrip .meta{display:flex;align-items:center;gap:8px;white-space:nowrap}
-.topstrip .meta .ic{color:var(--gold)}
-.topstrip .socials{margin-left:auto;display:flex;align-items:center;gap:8px}
-.topstrip .socials a{width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.12);display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#fff}
-.topstrip .pill{background:var(--gold);color:#0b1a3d;font-weight:800;font-size:12.5px;padding:7px 16px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;transition:filter .15s}
-.topstrip .pill:hover{filter:brightness(1.06)}
-@media(max-width:760px){.topstrip .meta.hide-sm{display:none}.topstrip .wrap{gap:12px}}
-
 /* ── HEADER ── */
 .site-head{background:var(--navy);color:#fff;border-bottom:1px solid rgba(255,255,255,.08);position:sticky;top:0;z-index:60}
 .site-head .wrap{display:flex;align-items:center;gap:24px;min-height:74px}
@@ -203,22 +192,6 @@ img{max-width:100%;display:block}
 </style>
 </head>
 <body id="top">
-
-<!-- ══ TOP UTILITY BAR ══ -->
-<div class="topstrip">
-  <div class="wrap">
-    <span class="meta hide-sm"><span class="ic">📍</span><span data-school-location>Nigeria</span></span>
-    <span class="meta hide-sm"><span class="ic">📞</span><span>School Office</span></span>
-    <span class="meta hide-sm"><span class="ic">✉️</span><span>Powered by Scholaxia</span></span>
-    <div class="socials">
-      <a href="#contact" aria-label="Facebook">f</a>
-      <a href="#contact" aria-label="X">𝕏</a>
-      <a href="#contact" aria-label="Instagram">◎</a>
-      <a href="#contact" aria-label="YouTube">▶</a>
-      <a class="pill js-login" href="portal-app.html">Login <span aria-hidden="true">→</span></a>
-    </div>
-  </div>
-</div>
 
 <!-- ══ HEADER ══ -->
 <header class="site-head">
