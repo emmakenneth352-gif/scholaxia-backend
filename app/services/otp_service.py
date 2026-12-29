@@ -15,6 +15,7 @@ import html
 import json
 import logging
 import random
+import secrets
 import smtplib
 import string
 import time
@@ -45,7 +46,12 @@ class OtpStoreUnavailable(RuntimeError):
 
 
 def _generate_otp() -> str:
-    return "".join(random.choices(string.digits, k=OTP_LENGTH))
+    # Cryptographically secure RNG — never use random.choices for auth codes.
+    return "".join(str(secrets.randbelow(10)) for _ in range(OTP_LENGTH))
+
+
+def _attempts_key(purpose: str, email: str) -> str:
+    return f"otp_attempts:{purpose}:{email.lower()}"
 
 
 def _redis_key(purpose: str, email: str) -> str:
@@ -386,8 +392,10 @@ async def verify_otp(email: str, otp: str, purpose: str) -> bool:
     Verify the OTP for a given email and purpose.
     Returns True if valid, False otherwise.
     Deletes the OTP on successful verification (one-time use).
+    Wrong guesses are counted; after OTP_MAX_ATTEMPTS the code is destroyed.
     """
     key = _redis_key(purpose, email)
+    akey = _attempts_key(purpose, email)
     stored = await _store_get(key)
 
     codes = _decode_codes(stored or "")
@@ -395,10 +403,25 @@ async def verify_otp(email: str, otp: str, purpose: str) -> bool:
         return False  # expired or never sent
 
     if (otp or "").strip() not in codes:
+        try:
+            raw = await _store_get(akey)
+            attempts = int(raw or 0) + 1
+        except Exception:
+            attempts = 1
+        max_attempts = max(1, int(getattr(settings, "OTP_MAX_ATTEMPTS", 5) or 5))
+        if attempts >= max_attempts:
+            await _store_delete(key)
+            await _store_delete(akey)
+        else:
+            try:
+                await _store_set(akey, str(attempts), OTP_TTL)
+            except Exception:
+                pass
         return False  # wrong code
 
     # Consume — delete so it can't be reused
     await _store_delete(key)
+    await _store_delete(akey)
     return True
 
 

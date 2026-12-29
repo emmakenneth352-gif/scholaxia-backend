@@ -519,7 +519,12 @@ async def preview_bank_upload(
     from app.services.school_upload_parse import FORMAT_GUIDANCE, parse_upload_file
     from app.services.cbt_bank_import import normalize_question_text
 
-    content = await file.read()
+    from app.core.upload_guard import read_upload_limited
+
+    content = await read_upload_limited(
+        file,
+        allowed_ext=(".csv", ".json", ".txt", ".xlsx", ".pdf", ".docx"),
+    )
     try:
         parsed = parse_upload_file(file.filename or "upload", content)
     except ValueError as exc:

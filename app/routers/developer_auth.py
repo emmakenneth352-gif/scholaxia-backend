@@ -37,6 +37,9 @@ class TokenResponse(BaseModel):
 
 @router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def developer_signup(payload: DevSignupRequest, db: AsyncSession = Depends(get_db)):
+    from app.core.security import validate_password
+
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")

@@ -96,6 +96,116 @@ async def resolve_display_name(user_id: str, display_name: str, role: str) -> st
     return fallback
 
 
+async def authenticate_live_class(room_id: str, token: str) -> dict | None:
+    """Verify a live-class WebSocket caller and derive identity from the DB.
+
+    Returns {user_id, role, display_name} or None when the connection must be
+    refused. Role is never taken from client query parameters.
+    """
+    if not token:
+        return None
+    from uuid import UUID
+
+    from app.core.database import AsyncSessionLocal
+    from app.core.security import _role_str, decode_token
+    from app.models.live_class import ClassAttendance, LiveClass
+    from app.models.live_class_access_code import LiveClassAccessCodeDelivery
+    from app.models.user import StudentProfile, User, TeacherProfile
+
+    payload = decode_token(token)
+    if not payload or payload.get("type") != "access":
+        return None
+    if "sv" not in payload or not payload.get("sub"):
+        return None
+    try:
+        uid = UUID(str(payload.get("sub")))
+    except Exception:
+        return None
+
+    try:
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, uid)
+            if user is None or not user.is_active:
+                return None
+            if int(user.token_version or 0) != int(payload.get("sv", -1)):
+                return None
+            role = _role_str(getattr(user, "role", None))
+            display = str(getattr(user, "full_name", None) or "").strip()
+
+            cls = (
+                await db.execute(sql_select(LiveClass).where(LiveClass.room_id == room_id))
+            ).scalar_one_or_none()
+            if cls is None:
+                return None
+
+            # Class owner and platform admins get teacher controls.
+            if role == "admin" or str(cls.teacher_id) == str(user.id):
+                return {"user_id": str(user.id), "role": "teacher", "display_name": display or "Teacher"}
+
+            # Other approved teachers join as teachers (co-teacher behaviour),
+            # but a student can never reach this branch because role is from DB.
+            if role == "teacher":
+                profile = (
+                    await db.execute(
+                        sql_select(TeacherProfile).where(TeacherProfile.user_id == user.id)
+                    )
+                ).scalar_one_or_none()
+                if profile is not None and bool(profile.is_approved):
+                    return {"user_id": str(user.id), "role": "teacher", "display_name": display or "Teacher"}
+                return None
+
+            # Students: must have an active attendance row, or be allowed by the
+            # same visibility rules the REST join endpoint uses, or hold an
+            # invited id / delivered access code for this class.
+            att = (
+                await db.execute(
+                    sql_select(ClassAttendance).where(
+                        ClassAttendance.live_class_id == cls.id,
+                        ClassAttendance.student_id == user.id,
+                        ClassAttendance.is_removed == False,  # noqa: E712
+                        ClassAttendance.left_at.is_(None),
+                    )
+                )
+            ).scalar_one_or_none()
+            allowed = att is not None
+            if not allowed:
+                invited = [s.strip() for s in str(cls.invited_student_ids or "").replace("[", "").replace("]", "").replace('"', "").split(",") if s.strip()]
+                if str(user.id) in invited:
+                    allowed = True
+            if not allowed:
+                delivery = (
+                    await db.execute(
+                        sql_select(LiveClassAccessCodeDelivery).where(
+                            LiveClassAccessCodeDelivery.student_id == user.id,
+                            LiveClassAccessCodeDelivery.live_class_id == cls.id,
+                        ).limit(1)
+                    )
+                ).first()
+                allowed = delivery is not None
+            if not allowed:
+                try:
+                    from app.routers.live_class import _student_can_access_class
+
+                    profile = (
+                        await db.execute(
+                            sql_select(StudentProfile).where(StudentProfile.user_id == user.id)
+                        )
+                    ).scalar_one_or_none()
+                    ok, _reason = await _student_can_access_class(db, str(user.id), cls, profile)
+                    allowed = bool(ok)
+                except Exception:
+                    allowed = False
+            if not allowed:
+                return None
+            return {
+                "user_id": str(user.id),
+                "role": "kind" if role == "kind" else "student",
+                "display_name": display or "Student",
+            }
+    except Exception:
+        return None
+
+
 async def connect(room_id: str, websocket: WebSocket, user_id: str, role: str, display_name: str = ""):
     pending = _pending_room_cleanup.pop(room_id, None)
     if pending and not pending.done():

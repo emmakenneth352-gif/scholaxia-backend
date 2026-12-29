@@ -4,6 +4,7 @@ services:
     runtime: python
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -143,14 +144,19 @@ services:
       - key: ALOC_DEFAULT_YEAR
         sync: false
 
-      # Admin
+      # Admin — setup keys have no built-in default. Set them in the dashboard.
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_SETUP_KEY
+        sync: false
+      - key: SL_ADMIN_SETUP_KEY
+        sync: false
 
+      # CORS allow-list (JSON list). Do not use ["*"] in production.
       - key: ALLOWED_ORIGINS
-        value: '["*"]'
+        value: '["https://scholaxia.com", "https://www.scholaxia.com", "https://scholaxia1.onrender.com"]'
 
 databases:
   - name: scholaxia-db

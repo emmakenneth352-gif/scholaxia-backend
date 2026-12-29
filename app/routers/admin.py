@@ -103,8 +103,9 @@ async def admin_register(payload: AdminRegisterRequest, db: AsyncSession = Depen
     Afterwards every further admin account — main or sub — is created by an
     existing main admin from the dashboard. Nobody can self-register as admin.
     """
-    if len(payload.password) > 72:
-        raise HTTPException(status_code=400, detail="Password must be 72 characters or less")
+    from app.core.security import validate_password
+
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
     admins_res = await db.execute(select(User).where(User.role == UserRole.admin))
     existing_admins = admins_res.scalars().all()
     if any(_is_main_admin(a) for a in existing_admins):
@@ -115,13 +116,14 @@ async def admin_register(payload: AdminRegisterRequest, db: AsyncSession = Depen
     expected_key = (getattr(settings, "ADMIN_SETUP_KEY", "") or "").strip()
     given_key = (payload.setup_key or "").strip()
     if not expected_key:
-        # No key configured — allow only while the platform has zero admins at all.
-        if existing_admins:
-            raise HTTPException(
-                status_code=403,
-                detail="Admin self-registration is closed. Ask a main admin to create your account.",
-            )
-    elif given_key != expected_key:
+        # No built-in default: bootstrap needs ADMIN_SETUP_KEY in the environment.
+        raise HTTPException(
+            status_code=403,
+            detail="Admin bootstrapping is disabled. Set ADMIN_SETUP_KEY on the server.",
+        )
+    import secrets as _secrets
+
+    if not _secrets.compare_digest(given_key, expected_key):
         raise HTTPException(status_code=403, detail="Invalid setup key.")
 
     existing = await db.execute(select(User).where(User.email == payload.email))
@@ -202,8 +204,9 @@ async def create_sub_admin(
     bad = [p for p in payload.permissions if p not in SUB_ADMIN_PERMISSIONS]
     if bad:
         raise HTTPException(status_code=400, detail=f"Unknown permissions: {', '.join(bad)}")
-    if len(payload.password) > 72:
-        raise HTTPException(status_code=400, detail="Password must be 72 characters or less")
+    from app.core.security import validate_password
+
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")

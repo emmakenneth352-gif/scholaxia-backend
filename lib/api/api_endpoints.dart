@@ -138,6 +138,11 @@ class ApiEndpoints {
       '$_v1/live-classes/$classId/students/$studentId/remove';
   static const String liveClassLivekitStatus = '$_v1/live-classes/livekit/status';
 
+  // Affiliate — Refer & Earn (student and teacher in-app pages).
+  static const String affiliateMe = '$_v1/affiliate/me';
+  static const String affiliateJoin = '$_v1/affiliate/join';
+  static const String affiliatePayout = '$_v1/affiliate/payout';
+
   /// WebSocket base (https → wss).
   static String get wsBase {
     final u = Uri.parse(baseUrl);
@@ -150,8 +155,13 @@ class ApiEndpoints {
     String roomId, {
     required String userId,
     required String role,
+    String token = '',
   }) {
-    final q = Uri(queryParameters: {'user_id': userId, 'role': role});
+    final q = Uri(queryParameters: {
+      'user_id': userId,
+      'role': role,
+      if (token.isNotEmpty) 'token': token,
+    });
     return '$wsBase/ws/live-class/${Uri.encodeComponent(roomId)}${q.query.isEmpty ? '' : '?${q.query}'}';
   }
   static const String liveClassHistory = '$_v1/live-classes/history/mine';

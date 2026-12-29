@@ -10,7 +10,17 @@ from pydantic import BaseModel, EmailStr, Field, ValidationError
 from typing import Optional
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, issue_auth_tokens
+from app.core.security import hash_password, verify_password, create_access_token, create_refresh_token, issue_auth_tokens, decode_token, validate_password, verify_password_and_rehash
+from app.core.rate_limit import client_ip, rate_limit_guard, rate_limit_hit, rate_limit_record, rate_limit_clear
+from app.core.security_events import log_security_event
+from app.core.mfa import (
+    mfa_enabled,
+    verify_for_user as verify_user_totp,
+    start_setup as mfa_start_setup,
+    enable as mfa_enable,
+    disable as mfa_disable,
+    mfa_status,
+)
 from app.core.config import settings
 from app.models.user import User, UserRole, StudentProfile, TeacherProfile, VendorProfile, KindProfile
 from app.services.otp_service import (
@@ -34,13 +44,13 @@ logger = logging.getLogger(__name__)
 class StudentSignupRequest(BaseModel):
     """Legacy email signup (kept for older clients). Prefer phone OTP flow."""
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=8, max_length=128)
     full_name: str
 
 
 class KindSignupRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=8, max_length=128)
     full_name: str
     age_group: str = "6-8"
     grade_level: Optional[str] = None
@@ -57,6 +67,15 @@ class LoginRequest(BaseModel):
     student_id: Optional[str] = None
     access_code: Optional[str] = None
     email_or_id: Optional[str] = None  # single identifier field from the web form
+    mfa_code: Optional[str] = None  # TOTP code when MFA is enabled
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=10)
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=10)
 
 
 class SendOtpRequest(BaseModel):
@@ -417,7 +436,7 @@ async def firebase_phone_auth(payload: FirebaseAuthRequest, db: AsyncSession = D
 
 
 @router.post("/otp/send")
-async def send_otp_email(payload: SendOtpRequest, db: AsyncSession = Depends(get_db)):
+async def send_otp_email(payload: SendOtpRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """
     Send an OTP through the configured email provider.
     purpose=signup         → email must NOT be registered
@@ -426,6 +445,13 @@ async def send_otp_email(payload: SendOtpRequest, db: AsyncSession = Depends(get
     """
     email = payload.email.lower().strip()
     purpose = (payload.purpose or "signup").strip().lower()
+    ip = client_ip(request)
+    await rate_limit_hit(
+        f"rl:otp:ip:{ip}", 20, 900, "Too many code requests. Try again later."
+    )
+    await rate_limit_hit(
+        f"rl:otp:email:{email}", 5, 900, "Too many code requests for this email. Try again later."
+    )
     if purpose not in ("signup", "login", "reset_password"):
         raise HTTPException(
             status_code=400,
@@ -436,7 +462,14 @@ async def send_otp_email(payload: SendOtpRequest, db: AsyncSession = Depends(get
     if purpose == "signup" and existing:
         raise HTTPException(status_code=400, detail="Email already registered. Please log in.")
     if purpose in ("login", "reset_password") and not existing:
-        raise HTTPException(status_code=404, detail="No account found for this email.")
+        # Do not reveal whether an account exists for this email.
+        await log_security_event("otp.send", result="ignored", ip=ip, target=email, detail="unknown_email")
+        return {
+            "ok": True,
+            "message": "If this email has an account, a code was sent to it.",
+            "email": email,
+            "expires_in_minutes": settings.OTP_EXPIRE_MINUTES,
+        }
 
     name = existing.full_name if existing else "there"
     try:
@@ -448,14 +481,11 @@ async def send_otp_email(payload: SendOtpRequest, db: AsyncSession = Depends(get
             detail="Verification is temporarily unavailable. Please try again shortly.",
         ) from e
     except Exception as e:
-        print(f"[OTP] email send failed for {email}: {e}")
+        logger.warning("OTP email send failed for %s: %s", email, e)
+        await log_security_event("otp.send", result="error", ip=ip, target=email, detail="email_provider_error")
         raise HTTPException(
             status_code=502,
-            detail=(
-                "Could not send email right now (email service error: "
-                + str(e)[:120].replace("\n", " ")
-                + "). The Scholaxia email provider needs attention — try again later."
-            ),
+            detail="Could not send the email right now. Try again later.",
         )
     out = {
         "ok": True,
@@ -470,9 +500,12 @@ async def send_otp_email(payload: SendOtpRequest, db: AsyncSession = Depends(get
 
 
 @router.post("/password/reset")
-async def reset_password(payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+async def reset_password(payload: PasswordResetRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Verify reset OTP and set a new password."""
     email = payload.email.lower().strip()
+    ip = client_ip(request)
+    validate_password(payload.new_password, email=email)
+    await rate_limit_hit(f"rl:reset:ip:{ip}", 20, 900, "Too many attempts. Try again later.")
     try:
         valid = await verify_otp(email, payload.otp, purpose="reset_password")
     except OtpStoreUnavailable as e:
@@ -482,16 +515,19 @@ async def reset_password(payload: PasswordResetRequest, db: AsyncSession = Depen
             detail="Verification is temporarily unavailable. Please try again shortly.",
         ) from e
     if not valid:
+        await log_security_event("auth.password_reset", result="fail", ip=ip, target=email, detail="bad_otp")
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
     user = await _find_user_by_email(db, email)
-    if not user:
-        raise HTTPException(status_code=404, detail="No account found for this email.")
-    if not user.is_active:
-        raise HTTPException(status_code=403, detail="Account disabled")
+    if not user or not user.is_active:
+        # Same answer for unknown and disabled accounts (no enumeration).
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
     user.hashed_password = hash_password(payload.new_password)
+    # Kill every existing session for this account.
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
     await db.flush()
+    await log_security_event("auth.password_reset", result="ok", actor_id=str(user.id), ip=ip, target=email)
     return {"ok": True, "message": "Password updated. You can log in with your new password."}
 
 
@@ -510,8 +546,7 @@ async def signup_start(payload: SignupStartRequest, db: AsyncSession = Depends(g
         )
     if role == "school_admin" and len((payload.school_name or "").strip()) < 2:
         raise HTTPException(status_code=400, detail="Enter the name of your school")
-    if len(payload.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    validate_password(payload.password, email=email, full_name=payload.full_name)
     if role == "kind" and payload.age_group not in ("3-5", "6-8", "9-12"):
         raise HTTPException(status_code=400, detail="age_group must be 3-5, 6-8, or 9-12")
     if role == "teacher" and not (payload.subjects or []):
@@ -559,14 +594,10 @@ async def signup_start(payload: SignupStartRequest, db: AsyncSession = Depends(g
             detail="Verification is temporarily unavailable. Please try again shortly.",
         ) from e
     except Exception as e:
-        print(f"[OTP] email send failed for {email}: {e}")
+        logger.warning("OTP email send failed during signup for %s: %s", email, e)
         raise HTTPException(
             status_code=502,
-            detail=(
-                "Could not send the verification email right now (email service error: "
-                + str(e)[:120].replace("\n", " ")
-                + "). The Scholaxia email provider needs attention — try again later."
-            ),
+            detail="Could not send the verification email right now. Try again later.",
         )
     out = {
         "ok": True,
@@ -709,6 +740,7 @@ async def signup_verify(payload: SignupVerifyRequest, db: AsyncSession = Depends
 @router.post("/student/signup", status_code=status.HTTP_201_CREATED)
 async def student_signup(payload: StudentSignupRequest, db: AsyncSession = Depends(get_db)):
     """Legacy email signup — prefer /auth/signup/start + /auth/signup/verify."""
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -739,8 +771,7 @@ async def student_signup(payload: StudentSignupRequest, db: AsyncSession = Depen
 async def kind_signup(payload: KindSignupRequest, db: AsyncSession = Depends(get_db)):
     if payload.age_group not in ("3-5", "6-8", "9-12"):
         raise HTTPException(status_code=400, detail="age_group must be 3-5, 6-8, or 9-12")
-    if len(payload.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
 
     existing = await db.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none():
@@ -813,20 +844,47 @@ async def _payload_from_request(request: Request) -> LoginRequest:
 async def login(request: Request, db: AsyncSession = Depends(get_db)):
     payload = await _payload_from_request(request)
     try:
-        return await _login_user(payload, db)
+        return await _login_user(payload, db, ip=client_ip(request))
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Student login failed")
+        logger.exception("Login failed: %s", type(exc).__name__)
         raise HTTPException(
             status_code=503,
-            detail="Could not sign in (%s). Try again in 20 seconds." % type(exc).__name__,
+            detail="Could not sign in right now. Try again in 20 seconds.",
         )
 
 
 @router.post("/login-form")
 async def login_form(request: Request, db: AsyncSession = Depends(get_db)):
     return await login(request, db)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_tokens(payload: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    """Exchange a refresh token for a new token pair. Rotates the session."""
+    claims = decode_token(payload.refresh_token)
+    if not claims or claims.get("type") != "refresh" or not claims.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    if "sv" not in claims:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    try:
+        user_id = UUID(str(claims["sub"]))
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    if int(user.token_version or 0) != int(claims.get("sv", -1)):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    access_token, refresh_token = await issue_auth_tokens(db, user)
+    user_info = await _build_user_info(user, db)
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        role=user.role,
+        user=user_info,
+    )
 
 
 @router.post("/logout")
@@ -942,10 +1000,38 @@ async def _find_school_student(db: AsyncSession, identifier: str):
     return row[0]
 
 
-async def _login_user(payload: LoginRequest, db: AsyncSession):
+async def _login_user(payload: LoginRequest, db: AsyncSession, ip: str = ""):
     email_raw = (payload.email or "").strip()
     ident_raw = (payload.student_id or payload.email_or_id or "").strip()
     phone_raw = (payload.phone or "").strip()
+
+    limit_ident = (email_raw or ident_raw or phone_raw).strip().lower()
+    acct_key = f"rl:login:acct:{limit_ident}"
+    ip_key = f"rl:login:ip:{ip}"
+    generic_error = "Incorrect login details. Check them and try again."
+
+    await rate_limit_guard(
+        acct_key, 5, 900,
+        "Too many failed sign-in attempts for this account. Try again in 15 minutes.",
+    )
+    if ip and ip != "unknown":
+        await rate_limit_guard(
+            ip_key, 20, 900,
+            "Too many failed sign-in attempts. Try again in 15 minutes.",
+        )
+
+    async def _login_failed(reason: str, actor_id: str | None = None) -> None:
+        await rate_limit_record(acct_key, 900)
+        if ip and ip != "unknown":
+            await rate_limit_record(ip_key, 900)
+        await log_security_event(
+            "auth.login",
+            result="fail",
+            actor_id=actor_id,
+            ip=ip,
+            target=limit_ident[:120],
+            detail=reason,
+        )
 
     # Single identifier field: an "@" means email, anything else is a
     # student ID / registration number (school platform — no email needed).
@@ -984,19 +1070,43 @@ async def _login_user(payload: LoginRequest, db: AsyncSession):
                 payload.password = (payload.access_code or "").strip()
 
     if not user or not user.hashed_password:
-        raise HTTPException(
-            status_code=401,
-            detail="No account found for that Student ID or email. Ask your school to register you, or sign up.",
-        )
-    if not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(
-            status_code=401,
-            detail="Incorrect password for this account. Try again or reset your password.",
-        )
+        await _login_failed("no_account")
+        raise HTTPException(status_code=401, detail=generic_error)
+    _pw_ok, _new_hash = verify_password_and_rehash(payload.password, user.hashed_password)
+    if not _pw_ok:
+        await _login_failed("bad_password", actor_id=str(user.id))
+        raise HTTPException(status_code=401, detail=generic_error)
+    if _new_hash:
+        # Upgrade legacy bcrypt hashes to Argon2id on successful login.
+        try:
+            user.hashed_password = _new_hash
+            await db.flush()
+        except Exception:
+            await _safe_rollback(db)
 
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
 
+    # TOTP second factor (only for accounts that enabled it).
+    if await mfa_enabled(str(user.id)):
+        _mfa_code = (getattr(payload, "mfa_code", None) or "").strip()
+        if not _mfa_code:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "MFA_REQUIRED",
+                    "message": "Enter the 6-digit code from your authenticator app.",
+                },
+            )
+        if not await verify_user_totp(str(user.id), _mfa_code):
+            await _login_failed("bad_mfa", actor_id=str(user.id))
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "MFA_INVALID",
+                    "message": "That authenticator code is wrong or expired. Try again.",
+                },
+            )
     # Email signup finished but OTP never verified — take the user to the
     # verification step instead of logging them in.
     if not getattr(user, "is_verified", True) and email_raw:
@@ -1143,6 +1253,15 @@ async def _login_user(payload: LoginRequest, db: AsyncSession):
 
     access_token = create_access_token(str(user.id), role, session_version=sv)
     refresh_token = create_refresh_token(str(user.id), session_version=sv)
+    await rate_limit_clear(acct_key)
+    await log_security_event(
+        "auth.login",
+        result="ok",
+        actor_id=str(user.id),
+        actor_role=role,
+        ip=ip,
+        target=limit_ident[:120],
+    )
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -1196,3 +1315,57 @@ async def request_account_deletion(
     except Exception as exc:
         log.exception("deletion request failed: %s", exc)
     return {"message": "Deletion request received. We will process it within 30 days."}
+
+
+# ── TOTP multi-factor authentication (opt-in per account) ────────────────────
+
+@router.get("/mfa/status")
+async def get_mfa_status(current_user: dict = Depends(get_current_user)):
+    return await mfa_status(str(current_user.get("sub") or ""))
+
+
+@router.post("/mfa/setup")
+async def setup_mfa(
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Start MFA setup: returns a secret and an otpauth:// URI for an app."""
+    uid = str(current_user.get("sub") or "")
+    user = await db.get(User, UUID(uid)) if uid else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    result = await mfa_start_setup(uid, str(user.email or uid))
+    if result.get("already_enabled"):
+        return {"already_enabled": True, "message": "MFA is already enabled on this account."}
+    await log_security_event("auth.mfa_setup", actor_id=uid, ip=client_ip(request), detail="started")
+    return result
+
+
+@router.post("/mfa/enable")
+async def enable_mfa(
+    payload: MfaCodeRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    uid = str(current_user.get("sub") or "")
+    await rate_limit_hit(f"rl:mfa:{uid}", 10, 900, "Too many attempts. Try again later.")
+    if not await mfa_enable(uid, payload.code):
+        await log_security_event("auth.mfa_enable", result="fail", actor_id=uid, ip=client_ip(request), detail="bad_code")
+        raise HTTPException(status_code=400, detail="That code is wrong or expired. Check your authenticator app.")
+    await log_security_event("auth.mfa_enable", result="ok", actor_id=uid, ip=client_ip(request))
+    return {"ok": True, "message": "Two-factor authentication is now on."}
+
+
+@router.post("/mfa/disable")
+async def disable_mfa(
+    payload: MfaCodeRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    uid = str(current_user.get("sub") or "")
+    await rate_limit_hit(f"rl:mfa:{uid}", 10, 900, "Too many attempts. Try again later.")
+    if not await mfa_disable(uid, payload.code):
+        raise HTTPException(status_code=400, detail="That code is wrong or expired.")
+    await log_security_event("auth.mfa_disable", result="ok", actor_id=uid, ip=client_ip(request))
+    return {"ok": True, "message": "Two-factor authentication is now off."}

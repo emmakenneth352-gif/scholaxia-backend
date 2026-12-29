@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
+    ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # shorter admin sessions
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    JWT_ISSUER: str = "scholaxia"
+    JWT_AUDIENCE: str = "scholaxia-api"
 
     DATABASE_URL: str
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -126,6 +129,7 @@ class Settings(BaseSettings):
     BREVO_SENDER_EMAIL: str = "noreply@scholaxia.com"
     BREVO_SENDER_NAME: str = "Scholaxia"
     OTP_EXPIRE_MINUTES: int = 10
+    OTP_MAX_ATTEMPTS: int = 5
 
     # ── AI Engine ─────────────────────────────────────────────────────────────
     # "deepseek" = DeepSeek (primary — strong + cheap)
@@ -205,16 +209,39 @@ class Settings(BaseSettings):
     SEED_SAMPLE_CBT: bool = False
 
     ADMIN_EMAIL: str = "admin@scholaxia.com"
-    # One-time setup key for bootstrapping the FIRST main admin. Empty = allowed
-    # only while no admin exists. Set this in Render env to lock bootstrap down.
+    # One-time setup key for bootstrapping the FIRST main admin. Must be set in
+    # the environment; there is no built-in default.
     ADMIN_SETUP_KEY: str = ""
-    ADMIN_PASSWORD: str = "changeme"
-    ADMIN_INVITE_CODE: str = "SCHOLAXIA_ADMIN_2026"
+    ADMIN_PASSWORD: str = ""
+    ADMIN_INVITE_CODE: str = ""
 
-    ALLOWED_ORIGINS: List[str] = ["*"]
+    # CORS allow-list. Set ALLOWED_ORIGINS to ["*"] only if you really need it.
+    ALLOWED_ORIGINS: List[str] = [
+        "https://scholaxia.com",
+        "https://www.scholaxia.com",
+        "https://scholaxia1.onrender.com",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5500",
+        "http://127.0.0.1:5500",
+    ]
+    CORS_ALLOW_ORIGIN_REGEX: str = r"https://([a-z0-9-]+\.)*scholaxia\.com"
+    # Host header allow-list (supports * wildcards). Active school custom
+    # domains are also accepted automatically.
+    TRUSTED_HOSTS: List[str] = [
+        "scholaxia.com",
+        "*.scholaxia.com",
+        "scholaxia1.onrender.com",
+        "localhost",
+        "127.0.0.1",
+        "testserver",
+    ]
+    # Upload limits
+    UPLOAD_MAX_BYTES: int = 10485760  # 10 MB per file
+    UPLOAD_MAX_REQUEST_BYTES: int = 26214400  # 25 MB per request
 
     # ── Safe Learners MVP (desktop app, guard, Chrome policy) ────────────────
-    SL_ADMIN_SETUP_KEY: str = "change-me"
+    SL_ADMIN_SETUP_KEY: str = ""
     SL_MVP_TRIAL_DAYS: int = 7
     SL_MVP_ACCESS_TOKEN_MINUTES: int = 15
     SL_MVP_REFRESH_DAYS: int = 30

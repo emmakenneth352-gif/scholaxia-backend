@@ -3414,7 +3414,8 @@ async function connectChat(isReconnect) {
   var url = wsBase + "/ws/live-class/" + encodeURIComponent(liveSession.room_id)
     + "?user_id=" + encodeURIComponent(userId)
     + "&role=" + encodeURIComponent(role)
-    + "&display_name=" + encodeURIComponent(displayName);
+    + "&display_name=" + encodeURIComponent(displayName)
+    + "&token=" + encodeURIComponent((typeof getAuthToken === "function" ? getAuthToken() : "") || "");
 
   setStatus("Connecting chat…");
   try {

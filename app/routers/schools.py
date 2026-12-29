@@ -134,6 +134,9 @@ async def create_school(
             )
             db.add(campus)
             await db.flush()
+            from app.core.security import validate_password
+
+            validate_password(payload.admin_password, email=email, full_name=admin_name)
             params = {
                 "id": uuid4(),
                 "email": email,

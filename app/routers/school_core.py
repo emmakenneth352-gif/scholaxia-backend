@@ -210,6 +210,9 @@ async def register_school(payload: SchoolRegisterIn, db: AsyncSession = Depends(
     db.add(campus)
     await db.flush()
 
+    from app.core.security import validate_password
+
+    validate_password(payload.admin_password, email=email, full_name=payload.admin_full_name)
     if existing_user is not None:
         # The existing account becomes the school's admin; the password chosen
         # in this form is now the account's password.

@@ -46,11 +46,30 @@ from app.routers import membership
 from app.routers import feature_access
 from app.routers import devices
 from app.routers import safe_learners, sl_admin, sl_mvp
-from app.websockets.live_class_ws import live_class_endpoint
+from app.websockets.live_class_ws import authenticate_live_class, live_class_endpoint
+from app.core.security_headers import (
+    BodySizeLimitMiddleware,
+    HostGuardMiddleware,
+    SecurityHeadersMiddleware,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Loud warning when production still uses missing/weak admin secrets.
+    try:
+        import logging as _logging
+
+        _sec_log = _logging.getLogger("scholaxia.security")
+        if not settings.DEBUG:
+            if not (settings.SL_ADMIN_SETUP_KEY or "").strip():
+                _sec_log.warning("SL_ADMIN_SETUP_KEY is not set; Safe Learners admin signup is disabled.")
+            if not (settings.ADMIN_SETUP_KEY or "").strip():
+                _sec_log.warning("ADMIN_SETUP_KEY is not set; main admin bootstrap is disabled.")
+            if len(str(settings.SECRET_KEY or "")) < 32:
+                _sec_log.warning("SECRET_KEY is short. Use a random value of 32+ characters.")
+    except Exception:
+        pass
     db_ok = await initialize_database()
     try:
         await ensure_postgres_enums()
@@ -88,18 +107,37 @@ app = FastAPI(
 )
 
 
-# Browser clients (GitHub Pages) call the API with credentials: "omit".
-# Wildcard CORS is valid and avoids Origin / preflight edge-cases that surface as
-# "Failed to fetch" even when /health works.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
-    max_age=86400,
-)
+# Middleware order: last added runs first.
+# Host allow-list → body size cap → security headers → CORS.
+app.add_middleware(HostGuardMiddleware)
+app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
+
+# CORS allow-list (settings.ALLOWED_ORIGINS). Set it to ["*"] in env only if
+# an operator really needs wildcard access; native mobile apps send no Origin
+# header, so they are not affected by this list.
+_allowed_origins = [str(o).strip() for o in (settings.ALLOWED_ORIGINS or []) if str(o).strip()]
+if "*" in _allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["*"],
+        max_age=86400,
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_origins,
+        allow_origin_regex=settings.CORS_ALLOW_ORIGIN_REGEX or None,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        allow_headers=["*"],
+        expose_headers=["*"],
+        max_age=86400,
+    )
 
 app.include_router(app_meta.router, prefix="/api/v1")
 app.include_router(feature_access.router, prefix="/api/v1")
@@ -176,70 +214,38 @@ app.add_api_websocket_route("/ws/monitoring", sl_admin.monitoring_socket)
 async def live_class_ws(
     websocket: WebSocket,
     room_id: str,
-    user_id: str = Query(...),
-    role: str = Query(...),
+    token: str = Query(""),
+    user_id: str = Query(""),
+    role: str = Query(""),
     display_name: str = Query(""),
 ):
-    await live_class_endpoint(websocket, room_id, user_id, role, display_name or "")
+    """Live-class socket. Identity and role come from a verified access token.
+
+    Query parameters `user_id`, `role` and `display_name` are accepted only for
+    backward compatibility and are IGNORED. Clients must send `?token=<jwt>` or
+    an `Authorization: Bearer <jwt>` header.
+    """
+    if not token:
+        auth_header = websocket.headers.get("authorization") or ""
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+    identity = await authenticate_live_class(room_id, token)
+    if identity is None:
+        await websocket.close(code=4401)
+        return
+    await live_class_endpoint(
+        websocket,
+        room_id,
+        identity["user_id"],
+        identity["role"],
+        identity.get("display_name", ""),
+    )
 
 
 @app.get("/health")
 async def health():
     ready = database_ready() or await probe_database()
-    app_dir = WEBSITE_STATIC_DIR if WEBSITE_STATIC_DIR.is_dir() else None
-    return {
-        "status": "ok" if ready else "degraded",
-        "app": settings.APP_NAME,
-        "database": "connected" if ready else "unavailable",
-        "database_host": settings.database_host,
-        "admin_ui": "/admin/" if ADMIN_STATIC_DIR.is_dir() else None,
-        "student_ui": "/app/student.html" if app_dir and (app_dir / "student.html").is_file() else None,
-        "student_ui_dir": str(app_dir) if app_dir else None,
-        "hint": (
-            None
-            if ready
-            else "On Render: link a live PostgreSQL database and set DATABASE_URL to its Internal Database URL."
-        ),
-    }
-
-
-@app.get("/db-check")
-async def db_check(db: AsyncSession = Depends(get_db)):
-    """Check DB tables — remove after debugging."""
-    from sqlalchemy import text
-    try:
-        result = await db.execute(text("SELECT tablename FROM pg_tables WHERE schemaname='public'"))
-        tables = sorted([row[0] for row in result.fetchall()])
-        return {"status": "ok", "tables": tables, "count": len(tables)}
-    except Exception as e:
-        return {"status": "error", "detail": str(e)}
-
-
-@app.get("/debug-posts")
-async def debug_posts(db: AsyncSession = Depends(get_db)):
-    """Temporary debug endpoint — remove after diagnosis."""
-    try:
-        from sqlalchemy import text
-        result = await db.execute(text(
-            "SELECT id, visibility, is_anonymous FROM community_posts LIMIT 3"
-        ))
-        rows = [dict(r._mapping) for r in result.fetchall()]
-        return {"status": "ok", "sample_rows": rows}
-    except Exception as e:
-        import traceback
-        return {"status": "error", "detail": str(e), "trace": traceback.format_exc()}
-
-
-@app.get("/debug-sia")
-async def debug_sia(db: AsyncSession = Depends(get_db)):
-    """Debug endpoint to test Sia directly."""
-    try:
-        from app.ai.prompt_builder import build_explain_prompt
-        prompt = build_explain_prompt("photosynthesis", "Biology", "SS1", "english", "Test")
-        return {"status": "prompt_ok", "length": len(prompt)}
-    except Exception as e:
-        import traceback
-        return {"status": "error", "detail": str(e), "trace": traceback.format_exc()}
+    return {"status": "ok" if ready else "degraded"}
 
 
 from fastapi.responses import FileResponse, RedirectResponse, HTMLResponse  # noqa: F811 — kept near routes for clarity
@@ -254,7 +260,7 @@ from fastapi.responses import FileResponse, RedirectResponse, HTMLResponse  # no
 
 def _request_host(request: Request) -> str:
     """Client-visible hostname (Render proxies keep it in the Host header)."""
-    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip().lower()
+    host = (request.headers.get("host") or "").strip().lower()
     return host.split(":")[0]
 
 
@@ -323,7 +329,6 @@ async def _school_host_response(request: Request, slug: str, full_path: str):
         no_cache = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
         return FileResponse(full, headers=no_cache)
     # Unknown file → the portal SPA entry (deep links stay inside the school app).
-    return _static_file("portal-app.html")
     return _static_file("portal-app.html")
 
 
@@ -630,6 +635,9 @@ async def school_host_router(request: Request, full_path: str):
     # clients end up parsing HTML as JSON.
     if full_path == "api" or full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="API route not found")
+    # Removed debug endpoints must answer 404, not the SPA catch-all.
+    if full_path.strip("/") in ("db-check", "debug-posts", "debug-sia"):
+        raise HTTPException(status_code=404, detail="Not found")
     if not full_path or full_path.endswith("/"):
         return _static_file("index.html")
     safe = Path(full_path)

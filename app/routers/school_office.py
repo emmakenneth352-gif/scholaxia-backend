@@ -96,20 +96,35 @@ class PortalLoginIn(BaseModel):
 
 
 @portal_router.post("/{slug}/login")
-async def portal_login(slug: str, payload: PortalLoginIn, db: AsyncSession = Depends(get_db)):
+async def portal_login(slug: str, payload: PortalLoginIn, request: Request, db: AsyncSession = Depends(get_db)):
     """School-staff login on the school's own link.
 
     Accepts the school admin's email or the phone they registered with; the
     password is the one set during registration. Returns the same token shape
     as /auth/login so the SPA can call every existing API.
     """
-    from app.core.security import verify_password, create_access_token
+    from app.core.security import create_access_token, verify_password_and_rehash
+    from app.core.rate_limit import client_ip, rate_limit_clear, rate_limit_guard, rate_limit_record
+    from app.core.security_events import log_security_event
+
+    ip = client_ip(request)
+    ident = payload.identifier.strip().lower()
+    acct_key = f"rl:portal_login:{slug}:{ident}"
+    ip_key = f"rl:portal_login:ip:{ip}"
+    await rate_limit_guard(
+        acct_key, 5, 900,
+        "Too many failed sign-in attempts for this account. Try again in 15 minutes.",
+    )
+    if ip and ip != "unknown":
+        await rate_limit_guard(
+            ip_key, 20, 900,
+            "Too many failed sign-in attempts. Try again in 15 minutes.",
+        )
 
     info = await portal_public_info(slug, db)
     if not info.get("login_open"):
         raise HTTPException(status_code=403, detail="This school is not active yet")
 
-    ident = payload.identifier.strip().lower()
     # The school link signs in the school admin AND the school's own teachers
     # (with the details the admin created for them).
     staff_roles = [UserRole.school_admin, UserRole.teacher]
@@ -132,15 +147,34 @@ async def portal_login(slug: str, payload: PortalLoginIn, db: AsyncSession = Dep
                 )
             )
         ).scalar_one_or_none()
-    if row is None or not row.hashed_password or not verify_password(payload.password, row.hashed_password):
+    _ok = False
+    _new_hash = None
+    if row is not None and row.hashed_password:
+        _ok, _new_hash = verify_password_and_rehash(payload.password, row.hashed_password)
+    if not row or not _ok:
+        await rate_limit_record(acct_key, 900)
+        if ip and ip != "unknown":
+            await rate_limit_record(ip_key, 900)
+        await log_security_event(
+            "auth.portal_login", result="fail", ip=ip, target=f"{slug}:{ident}"[:120], detail="bad_credentials"
+        )
         raise HTTPException(status_code=401, detail="Incorrect email/phone or password for this school")
     if not row.is_active:
         raise HTTPException(status_code=403, detail="This account has been disabled")
+    if _new_hash:
+        row.hashed_password = _new_hash
 
-    # sv must match the user's current token_version or every authenticated
-    # call 401s ("logged in on another device") — the logout loop.
+    # Bump token_version so older sessions for this account stop working.
+    row.token_version = int(getattr(row, "token_version", 0) or 0) + 1
+    await db.flush()
+
     token = create_access_token(str(row.id), row.role, session_version=int(getattr(row, "token_version", 0) or 0))
     role_name = str(getattr(row.role, "value", row.role) or "").lower().replace("userrole.", "")
+    await rate_limit_clear(acct_key)
+    await log_security_event(
+        "auth.portal_login", result="ok", actor_id=str(row.id), actor_role=role_name, ip=ip,
+        target=f"{slug}:{ident}"[:120],
+    )
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -1201,7 +1235,10 @@ async def update_school_student(
         user.is_active = payload.is_active
     new_password = None
     if payload.password:
+        from app.core.security import validate_password
+
         new_password = payload.password.strip()
+        validate_password(new_password, email=str(user.email or ""), full_name=str(user.full_name or ""))
         user.hashed_password = hash_password(new_password)
         user.token_version = int(user.token_version or 0) + 1
     await db.flush()
@@ -1221,6 +1258,9 @@ async def add_school_teacher(
     existing = (await db.execute(select(User).where(User.email == payload.email.lower()))).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=400, detail="Email already in use")
+    from app.core.security import validate_password
+
+    validate_password(payload.password, email=str(payload.email), full_name=payload.full_name)
     user = User(
         email=payload.email.lower(),
         hashed_password=hash_password(payload.password),

@@ -249,10 +249,12 @@ class _LiveClassScreenState extends State<LiveClassScreen>
   Future<void> _connectWebSocket() async {
     if (_roomId == null || _roomId!.isEmpty || _userId.isEmpty) return;
 
+    final wsToken = await _api.getToken() ?? '';
     final url = ApiEndpoints.liveClassWs(
       _roomId!,
       userId: _userId,
       role: widget.isTeacher ? 'teacher' : 'student',
+      token: wsToken,
     );
 
     final channel = WebSocketChannel.connect(Uri.parse(url));
