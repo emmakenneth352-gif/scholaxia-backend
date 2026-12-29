@@ -20,7 +20,7 @@ button{font-family:inherit;cursor:pointer}
 input,select,textarea{font-family:inherit;font-size:14.5px}
 
 /* ── LOGIN ── */
-#login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(115deg,rgba(7,20,48,.97) 0%,rgba(7,20,48,.91) 45%,rgba(16,35,78,.82) 100%),url("media/banner-2.png") center/cover no-repeat;padding:24px}
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(115deg,rgba(7,20,48,.97) 0%,rgba(7,20,48,.91) 45%,rgba(16,35,78,.82) 100%),url("media/school-students.jpg") center/cover no-repeat;padding:24px}
 .login-wrap{display:grid;grid-template-columns:440px minmax(320px,560px);max-width:1020px;width:100%;background:#fff;border:1px solid rgba(245,200,76,.45);border-radius:24px;box-shadow:0 30px 80px rgba(0,0,0,.45);overflow:hidden}
 .login-hero{display:flex;align-items:flex-end;justify-content:center;padding:10px 10px 0;background:radial-gradient(120% 90% at 70% 10%,#fffaf0 0%,#fdf1d3 60%,#f6dc9c 100%);min-height:560px}
 .login-hero img{max-width:100%;max-height:100%;object-fit:contain;display:block}
@@ -772,6 +772,7 @@ tr:last-child td{border-bottom:none}
     ["exup", "📤", "Upload Results"], ["exreview", "🔍", "Result Review"],
     ["extpl", "🖨️", "Report Card Design"],
     ["results", "📊", "Result Book"], ["reports", "📈", "Reports"],
+    ["devices", "💻", "Study Devices"],
     ["settings", "⚙️", "Settings"],
   ];
   var NAV_SECTIONS = {
@@ -781,6 +782,7 @@ tr:last-child td{border-bottom:none}
     exreg: "Exams", exstudents: "Exams", exsched: "Exams", exbank: "Exams",
     exresults: "Exams", exretake: "Exams",
     exup: "Results", exreview: "Results", extpl: "Results", results: "Results", reports: "Results",
+    devices: "Devices",
     settings: "Setup",
   };
   /* ── FEATURES THE SCHOOL SWITCHED OFF FOR TEACHERS ──
@@ -981,6 +983,7 @@ tr:last-child td{border-bottom:none}
   }
   window.loadQuickStats = loadQuickStats;
   window.showPage = function (p) {
+    devStopPolling();
     document.querySelectorAll(".nav button").forEach(function (b) { b.classList.toggle("on", b.dataset.p === p); });
     closeModal();
     var sb = $("sidebar");
@@ -4358,6 +4361,277 @@ tr:last-child td{border-bottom:none}
     api("/settings", { method: "PATCH", body: { address: $("setAddr").value, contact_email: $("setEmail").value, contact_phone: $("setPhone").value } })
       .then(function () { busy(btn, false, "💾 Save changes"); toast("Settings saved"); })
       .catch(function (e) { busy(btn, false, "💾 Save changes"); toastErr(e); });
+  };
+
+  /* ═══ STUDY DEVICES (Safe Learners) ═══
+     Fleet control for the Windows study client. Reading is open to every staff
+     member; locking, unlocking, PINs and policy changes ask for the admin PIN
+     like every other change in this portal. */
+  function devicesApi(path, opts) {
+    opts = opts || {};
+    var method = String(opts.method || "GET").toUpperCase();
+    var run = function () {
+      return sxFetch(API + "/devices" + path, {
+        method: method,
+        headers: _headers(),
+        body: opts.body ? JSON.stringify(opts.body) : undefined
+      }).then(_handle);
+    };
+    return method === "GET" ? run() : withAdminPin(run, true);
+  }
+
+  var DEV_TIMER = null;
+  function devStopPolling() {
+    if (DEV_TIMER) { clearInterval(DEV_TIMER); DEV_TIMER = null; }
+  }
+
+  function devStatePill(state) {
+    var s = String(state || "").toUpperCase();
+    if (s === "LOCKED") return '<span class="pill bad">🔒 Locked</span>';
+    if (s === "UNLOCKED") return '<span class="pill ok">🔓 Unlocked</span>';
+    if (s === "TAMPERED") return '<span class="pill warn">⚠️ Tampered</span>';
+    if (s === "RETIRED") return '<span class="pill gray">Retired</span>';
+    return '<span class="pill warn">' + esc(s || "Unknown") + '</span>';
+  }
+
+  function devLines(value) {
+    return String(value || "").split(/[\n,]/).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  function devRow(d) {
+    var name = d.display_name || d.hardware_uuid || "Unnamed device";
+    var seen = d.last_seen_at ? dt(d.last_seen_at) : "Never";
+    var cell = '<tr><td><strong>' + esc(name) + '</strong>' +
+      (d.is_virtual_machine ? ' <span class="pill warn" title="Hypervisor signature reported by this device">VM</span>' : '') +
+      (d.edition ? '<div class="muted" style="font-size:12px">' + esc(d.edition) + '</div>' : '') + '</td>' +
+      '<td>' + devStatePill(d.state) + '</td>' +
+      '<td>' + (d.online ? '<span class="pill ok">Live</span>' : '<span class="pill gray">Offline</span>') +
+      (d.battery_pct != null ? '<div class="muted" style="font-size:12px">🔋 ' + esc(String(d.battery_pct)) + '%</div>' : '') + '</td>' +
+      '<td>v' + esc(String(d.policy_version || 0)) + '</td>' +
+      '<td>' + esc(seen) + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn sm" onclick="devCmd(\'' + d.id + '\',\'LOCK_NOW\',this)">🔒 Lock</button> ' +
+        '<button class="btn sm ghost" onclick="devCmd(\'' + d.id + '\',\'UNLOCK_NOW\',this)">🔓 Unlock</button> ' +
+        '<button class="btn sm ghost" onclick="devPolicy(\'' + d.id + '\')">⚙️ Policy</button> ' +
+        '<button class="btn sm ghost" onclick="devPin(\'' + d.id + '\',' + (d.has_pin ? 'true' : 'false') + ')">PIN</button> ' +
+        '<button class="btn sm ghost" onclick="devAudit(\'' + d.id + '\')">📜 Log</button>' +
+      '</td></tr>';
+    return cell;
+  }
+
+  function devSummary(list) {
+    var online = list.filter(function (d) { return d.online; }).length;
+    var locked = list.filter(function (d) { return String(d.state || "").toUpperCase() === "LOCKED"; }).length;
+    var noPin = list.filter(function (d) { return !d.has_pin; }).length;
+    var stale = list.filter(function (d) {
+      if (!d.last_seen_at) return true;
+      return (Date.now() - new Date(d.last_seen_at).getTime()) > 86400000;
+    }).length;
+    return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:18px">' +
+      '<div>' + statCard("💻", "#fdf1d3", "Study devices", list.length, online + " reporting now") + '</div>' +
+      '<div>' + statCard("🔒", "#fee2e2", "Locked", locked, list.length - locked + " open") + '</div>' +
+      '<div>' + statCard("⚠️", "#fef3c7", "Need attention", noPin + stale, noPin + " without a PIN · " + stale + " not seen in 24 h") + '</div>' +
+      '</div>';
+  }
+
+  function devLoad(quiet) {
+    var box = $("devBody");
+    if (!box) return;
+    if (!quiet) box.innerHTML = '<div class="empty">Loading devices…</div>';
+    devicesApi("").then(function (d) {
+      var list = (d && d.devices) || [];
+      $("devSummary").innerHTML = devSummary(list);
+      box.className = "";
+      if (!list.length) {
+        box.innerHTML = '<div class="empty"><strong>No study devices yet.</strong><br/>' +
+          'Create a pairing code, type it into the Safe Learners installer on a Windows laptop, and it appears here.</div>';
+        return;
+      }
+      box.innerHTML = tbl(["Device", "State", "Connection", "Policy", "Last seen", "Actions"], list.map(devRow));
+    }).catch(function (e) {
+      box.innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>';
+    });
+  }
+
+  R["devices"] = function () {
+    $("pages").innerHTML = head("Study Devices",
+      "Windows laptops running the Safe Learners study browser. Lock, unlock and set policy from here.",
+      '<button class="btn ghost" onclick="devPair()">➕ Pair a device</button> ' +
+      '<button class="btn sm ghost" onclick="devLoad()">🔄 Refresh</button>') +
+      '<div id="devSummary"></div>' +
+      '<div class="panel"><div id="devBody" class="muted">Loading devices…</div></div>' +
+      '<p class="muted" style="font-size:12.5px;line-height:1.6">An unlock needs a signed ticket, not just a click: the device checks the signature, the device id, the ten-minute window and a single-use nonce before it opens. A device that is offline now keeps the lock and receives the command when it reconnects.</p>';
+    devLoad();
+    devStopPolling();
+    DEV_TIMER = setInterval(function () {
+      if ($("devBody")) devLoad(true); else devStopPolling();
+    }, 15000);
+  };
+
+  window.devLoad = devLoad;
+
+  window.devCmd = function (id, command, btn) {
+    var unlock = command === "UNLOCK_NOW";
+    confirmModal(unlock ? "Unlock this device?" : "Lock this device?",
+      unlock
+        ? "The study browser closes and the normal desktop returns. Only do this for a staff member you have verified."
+        : "The study browser opens full-screen and the desktop, USB storage and Task Manager are disabled until you unlock it. Make sure the device has a PIN first.",
+      function () {
+        busy(btn, true);
+        devicesApi("/" + id + "/commands", { method: "POST", body: { command: command } }).then(function (r) {
+          busy(btn, false, unlock ? "🔓 Unlock" : "🔒 Lock");
+          toast(r && r.delivered ? "Delivered to the device" : "Queued — the device gets it when it reconnects");
+          devLoad(true);
+        }).catch(function (e) { busy(btn, false, unlock ? "🔓 Unlock" : "🔒 Lock"); toastErr(e); });
+      },
+      unlock ? "🔓 Unlock" : "🔒 Lock", unlock);
+  };
+
+  window.devPair = function () {
+    openModal("➕ Pair a study device",
+      '<p class="mhint">The code is single-use and expires in ten minutes. Type it into the Safe Learners installer on the Windows machine.</p>' +
+      '<div class="mrow" style="margin-top:14px"><label class="f-label">Label (optional)</label>' +
+      '<input class="f-in" id="devPairLabel" placeholder="e.g. Library laptop 4" maxlength="60" /></div>' +
+      '<div id="devPairOut" style="margin-top:14px"></div>' +
+      '<div class="merr" style="display:none;margin-top:10px"></div>',
+      '<button class="btn ghost" onclick="closeModal()">Close</button><button class="btn" id="devPairGo">Create code</button>');
+    $("devPairGo").addEventListener("click", function () {
+      busy($("devPairGo"), true);
+      devicesApi("/pairing-codes", { method: "POST", body: { label: ($("devPairLabel") || {}).value || "" } })
+        .then(function (d) {
+          busy($("devPairGo"), false, "Create code");
+          var out = $("devPairOut");
+          if (!out) return;
+          out.innerHTML = '<div style="font-size:36px;letter-spacing:.26em;font-weight:700;text-align:center;padding:16px;border-radius:14px;background:#0f172a;color:#e2e8f0;font-family:ui-monospace,monospace">' +
+            esc(d.pairing_code) + '</div>' +
+            '<p class="mhint" style="margin-top:8px">Expires ' + esc(dt(d.expires_at)) + '.</p>';
+        })
+        .catch(function (e) { busy($("devPairGo"), false, "Create code"); mErr(errText(e)); });
+    });
+  };
+
+  window.devPin = function (id, hasPin) {
+    openModal(hasPin ? "🔑 Change the device PIN" : "🔑 Set the device PIN",
+      '<p class="mhint">Six digits. It is checked inside the Windows guard, never in the browser — five wrong tries lock entry for 15 minutes. Without a PIN, the only way back in is a recovery code or an unlock from this page.</p>' +
+      '<div class="mrow" style="margin-top:14px"><label class="f-label">New PIN</label>' +
+      '<input class="f-in" id="devPin1" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="letter-spacing:.4em;text-align:center" /></div>' +
+      '<div class="mrow"><label class="f-label">Repeat PIN</label>' +
+      '<input class="f-in" id="devPin2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" style="letter-spacing:.4em;text-align:center" /></div>' +
+      '<div class="merr" style="display:none;margin-top:10px"></div>',
+      '<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="devPinSave">Save PIN</button>');
+    $("devPinSave").addEventListener("click", function () {
+      var a = ($("devPin1").value || "").trim(), b = ($("devPin2").value || "").trim();
+      if (!/^\d{4,12}$/.test(a)) return mErr("Use 4 to 12 digits.");
+      if (a !== b) return mErr("The two PINs do not match.");
+      busy($("devPinSave"), true);
+      devicesApi("/" + id + "/pin", { method: "POST", body: { pin: a } })
+        .then(function () {
+          busy($("devPinSave"), false, "Save PIN");
+          closeModal();
+          toast("Device PIN saved");
+          devLoad(true);
+        })
+        .catch(function (e) { busy($("devPinSave"), false, "Save PIN"); mErr(errText(e)); });
+    });
+  };
+
+  window.devPolicy = function (id) {
+    devicesApi("/" + id).then(function (d) {
+      var br = (d.policy && d.policy.browser) || {};
+      var h = { hardening: (d.policy && d.policy.hardening) || null };
+      var mode = String(br.mode || "STRICT_ALLOWLIST").toUpperCase();
+      openModal("⚙️ Study browser policy",
+        '<div class="mrow"><label class="f-label">Home page</label><input class="f-in" id="devHome" value="' + esc(br.homeUrl || "") + '" /></div>' +
+        '<div class="mrow"><label class="f-label">Mode</label>' +
+        '<select class="f-in" id="devMode">' +
+        '<option value="STRICT_ALLOWLIST"' + (mode === "STRICT_ALLOWLIST" ? " selected" : "") + '>Strict allowlist — only these sites</option>' +
+        '<option value="FILTERED_SEARCH"' + (mode === "FILTERED_SEARCH" ? " selected" : "") + '>Filtered search — open web minus keywords</option>' +
+        '</select><div class="mhint">Strict allowlist is the safe default. Filtered search is an opt-in exception.</div></div>' +
+        '<div class="mrow"><label class="f-label">Allowed sites</label>' +
+        '<textarea class="f-in" id="devDomains" rows="5" placeholder="scholaxia1.onrender.com&#10;*.khanacademy.org">' + esc((br.allowedDomains || []).join("\n")) + '</textarea>' +
+        '<div class="mhint">One per line. <code>*.school.org</code> covers every subdomain.</div></div>' +
+        '<div class="mrow"><label class="f-label">Blocked search words</label>' +
+        '<input class="f-in" id="devKeywords" value="' + esc((br.blockedKeywords || []).join(", ")) + '" placeholder="vpn, proxy, unblocked games" /></div>' +
+        '<div class="mrow"><label class="f-label">Download allowed from</label>' +
+        '<input class="f-in" id="devDownloads" value="' + esc((br.downloadDomains || []).join(", ")) + '" placeholder="leave empty to block every download" /></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devSafeSearch"' + (br.safeSearch !== false ? " checked" : "") + ' /> Force SafeSearch</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devNetIso"' + (d.policy && d.policy.networkIsolationEnabled ? " checked" : "") + ' /> Block all network traffic except the study browser</label>' +
+        '<div class="mhint">Only switch this on after the device is enrolled and syncing: it installs firewall rules that can strand a device that has no allow-listed route.</div></div>' +
+        '<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0" />' +
+        '<p style="font-weight:600;margin:0 0 6px;font-size:13.5px">Anti-bypass hardening</p>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devHttps"' + (!h.hardening || h.hardening.blockNonHttpsSchemes !== false ? " checked" : "") + ' /> HTTPS only — refuse file:, edge:, shell: and every other handler</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devNoPrint"' + (!h.hardening || h.hardening.disablePrintAndSave !== false ? " checked" : "") + ' /> Block print and save-as</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devUploads"' + (!h.hardening || h.hardening.sandboxedUploads !== false ? " checked" : "") + ' /> Uploads only from the school folder</label></div>' +
+        '<div class="mrow"><label class="f-label">Upload folder</label>' +
+        '<input class="f-in" id="devUploadDir" value="' + esc((h.hardening && h.hardening.uploadSandboxFolder) || "C:\\ProgramData\\SafeLearners\\uploads") + '" /></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devLolbas"' + (!h.hardening || h.hardening.blockLolbas !== false ? " checked" : "") + ' /> Block mshta, rundll32, wscript, msbuild, regedit and family</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devRecovery"' + (!h.hardening || h.hardening.disableRecovery !== false ? " checked" : "") + ' /> Disable Windows Recovery while locked</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devKillApps"' + (!h.hardening || h.hardening.terminateUserAppsOnLock !== false ? " checked" : "") + ' /> Close open apps when the lock starts</label></div>' +
+        '<div class="mrow"><label style="display:flex;gap:9px;align-items:center;font-size:14px">' +
+        '<input type="checkbox" id="devDetectVm"' + (!h.hardening || h.hardening.detectVirtualMachine !== false ? " checked" : "") + ' /> Report virtual machines in telemetry</label>' +
+        '<div class="mhint">Detection is reporting only — the guard still enforces inside a VM, which is where acceptance tests run.</div></div>' +
+        '<div class="merr" style="display:none;margin-top:10px"></div>',
+        '<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="devSavePolicy">Save policy</button>', true);
+
+      $("devSavePolicy").addEventListener("click", function () {
+        busy($("devSavePolicy"), true);
+        devicesApi("/" + id + "/policy", {
+          method: "PUT",
+          body: {
+            browser: {
+              mode: $("devMode").value,
+              safeSearch: $("devSafeSearch").checked,
+              allowedDomains: devLines($("devDomains").value),
+              blockedKeywords: devLines($("devKeywords").value),
+              downloadDomains: devLines($("devDownloads").value),
+              homeUrl: ($("devHome").value || "").trim()
+            },
+            network_isolation_enabled: $("devNetIso").checked,
+            hardening: {
+              blockNonHttpsSchemes: $("devHttps").checked,
+              disablePrintAndSave: $("devNoPrint").checked,
+              sandboxedUploads: $("devUploads").checked,
+              uploadSandboxFolder: ($("devUploadDir").value || "").trim(),
+              blockLolbas: $("devLolbas").checked,
+              disableRecovery: $("devRecovery").checked,
+              terminateUserAppsOnLock: $("devKillApps").checked,
+              detectVirtualMachine: $("devDetectVm").checked
+            }
+          }
+        }).then(function (r) {
+          busy($("devSavePolicy"), false, "Save policy");
+          closeModal();
+          toast("Policy v" + (r.policy_version || "?") + " queued — the device applies it on its next sync");
+          devLoad(true);
+        }).catch(function (e) { busy($("devSavePolicy"), false, "Save policy"); mErr(errText(e)); });
+      });
+    }).catch(toastErr);
+  };
+
+  window.devAudit = function (id) {
+    openModal("📜 Device activity", '<div class="muted">Loading…</div>',
+      '<button class="btn" onclick="closeModal()">Close</button>', true);
+    devicesApi("/" + id + "/audit?limit=100").then(function (d) {
+      var body = document.querySelector("#mb .mb-body");
+      if (!body) return;
+      var rows = ((d && d.events) || []).map(function (ev) {
+        return '<tr><td><strong>' + esc(ev.kind) + '</strong></td>' +
+          '<td>' + esc(ev.detail || "—") + '</td>' +
+          '<td style="white-space:nowrap">' + esc(dt(ev.occurred_at)) + '</td></tr>';
+      });
+      body.innerHTML = tbl(["Event", "Detail", "When"], rows);
+    }).catch(function (e) {
+      var body = document.querySelector("#mb .mb-body");
+      if (body) body.innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>';
+    });
   };
 
   /* ── BOOT ── */
