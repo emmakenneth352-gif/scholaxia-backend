@@ -56,14 +56,7 @@ img{max-width:100%;display:block}
 @keyframes heroZoom{from{transform:scale(1.06)}to{transform:scale(1.16)}}
 .hero:before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(90deg,rgba(7,20,48,.97) 0%,rgba(7,20,48,.9) 42%,rgba(7,20,48,.45) 72%,rgba(7,20,48,.3) 100%)}
 @media(max-width:860px){.hero:before{background:linear-gradient(180deg,rgba(7,20,48,.93),rgba(7,20,48,.82))}}
-.hero .wrap{position:relative;z-index:2;padding-top:66px;padding-bottom:110px}
-.hero-ctrl{position:absolute;z-index:4;left:0;right:0;bottom:24px;display:flex;justify-content:center;padding:0 16px;pointer-events:none}
-.hero-ctrl-in{display:flex;align-items:center;gap:8px;pointer-events:auto;background:rgba(7,20,48,.55);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:6px 10px}
-.hero-arrow{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:16px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s}
-.hero-arrow:hover,.hero-arrow:focus-visible{background:var(--gold);color:#0b1a3d}
-.hero-dots{display:flex;align-items:center;gap:7px;margin:0 4px}
-.hero-dot{width:9px;height:9px;border-radius:999px;border:0;padding:0;background:rgba(255,255,255,.42);cursor:pointer;transition:width .25s,background .25s}
-.hero-dot.is-active{width:26px;background:var(--gold)}
+.hero .wrap{position:relative;z-index:2;padding-top:66px;padding-bottom:96px}
 .reveal{opacity:0;transform:translateY(22px);transition:opacity .75s ease,transform .75s ease}
 .reveal.in{opacity:1;transform:none}
 .about-media .photo img,.adm-media img,.ncard .nimg img{transition:transform .45s ease}
@@ -256,14 +249,6 @@ img{max-width:100%;display:block}
   <div class="hero-badge" aria-hidden="true">
     <span class="bi">🎓</span>
     <div><b>Safe · Smart</b><span>Powered by Scholaxia</span></div>
-  </div>
-  <div class="hero-ctrl" role="group" aria-label="Hero image controls">
-    <div class="hero-ctrl-in">
-      <button type="button" class="hero-arrow" id="heroPrev" aria-label="Previous image">‹</button>
-      <div class="hero-dots" id="heroDots"></div>
-      <button type="button" class="hero-arrow" id="heroNext" aria-label="Next image">›</button>
-      <button type="button" class="hero-arrow" id="heroToggle" aria-label="Pause slideshow" title="Pause slideshow">❚❚</button>
-    </div>
   </div>
 </section>
 
@@ -464,62 +449,25 @@ img{max-width:100%;display:block}
   if (!hero) return;
   var slides = Array.prototype.slice.call(hero.querySelectorAll(".hero-slide"));
   if (slides.length < 2) return;
-  var dotsWrap = document.getElementById("heroDots");
-  var prevBtn = document.getElementById("heroPrev");
-  var nextBtn = document.getElementById("heroNext");
-  var togBtn = document.getElementById("heroToggle");
   var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  if (reduce) return;
   var DELAY = 5000;
-  var i = 0, timer = null, paused = reduce, hover = false;
-  var dots = [];
-
-  slides.forEach(function (_, n) {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.className = "hero-dot";
-    b.setAttribute("aria-label", "Show image " + (n + 1));
-    b.addEventListener("click", function () { go(n); restart(); });
-    dotsWrap.appendChild(b);
-    dots.push(b);
-  });
+  var i = 0, timer = null, hover = false;
 
   function render() {
     slides.forEach(function (s, n) { s.classList.toggle("is-active", n === i); });
-    dots.forEach(function (d, n) {
-      d.classList.toggle("is-active", n === i);
-      if (n === i) d.setAttribute("aria-current", "true"); else d.removeAttribute("aria-current");
-    });
   }
   function go(n) { i = (n + slides.length) % slides.length; render(); }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
   function start() {
     stop();
-    if (paused || reduce || hover || document.hidden) return;
+    if (hover || document.hidden) return;
     timer = setInterval(function () { go(i + 1); }, DELAY);
   }
-  function restart() { if (!paused) start(); }
-  function setBtn() {
-    var label = paused ? "Play slideshow" : "Pause slideshow";
-    togBtn.textContent = paused ? "▶" : "❚❚";
-    togBtn.setAttribute("aria-label", label);
-    togBtn.title = label;
-  }
-
-  prevBtn.addEventListener("click", function () { go(i - 1); restart(); });
-  nextBtn.addEventListener("click", function () { go(i + 1); restart(); });
-  togBtn.addEventListener("click", function () {
-    paused = !paused;
-    setBtn();
-    if (paused) stop(); else start();
-  });
-
-  if (reduce) { togBtn.style.display = "none"; } else { setBtn(); }
 
   hero.addEventListener("mouseenter", function () { hover = true; stop(); });
-  hero.addEventListener("mouseleave", function () { hover = false; if (!paused) start(); });
-  hero.addEventListener("focusin", function () { hover = true; stop(); });
-  hero.addEventListener("focusout", function () { hover = false; if (!paused) start(); });
-  document.addEventListener("visibilitychange", function () { if (document.hidden) stop(); else if (!paused) start(); });
+  hero.addEventListener("mouseleave", function () { hover = false; start(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden) stop(); else start(); });
 
   var tx = 0, ty = 0;
   hero.addEventListener("touchstart", function (e) {
@@ -528,7 +476,7 @@ img{max-width:100%;display:block}
   hero.addEventListener("touchend", function (e) {
     var t = e.changedTouches[0];
     var dx = t.clientX - tx, dy = t.clientY - ty;
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) { go(dx < 0 ? i + 1 : i - 1); restart(); }
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) { go(dx < 0 ? i + 1 : i - 1); start(); }
   }, { passive: true });
 
   render();
