@@ -3049,7 +3049,7 @@ async function loadCommunityPosts() {
     el.innerHTML = '<table class="data-table"><thead><tr><th>Student</th><th>Channel</th><th>Post</th><th>Date</th><th></th></tr></thead><tbody>' +
       rows.map(function (p) {
         var content = escHtml((p.content || "").slice(0, 120)) + ((p.content || "").length > 120 ? "…" : "");
-        var media = p.media_url ? '<br><a href="' + escHtml(p.media_url) + '" target="_blank" style="color:#7dd3a0;font-size:.75rem">View attachment</a>' : "";
+        var media = p.media_url ? '<br><a href="' + escHtml(p.media_url) + '" target="_blank" rel="noopener noreferrer" style="color:#7dd3a0;font-size:.75rem">View attachment</a>' : "";
         return '<tr><td>' + escHtml(p.author_name) + '<br><span style="font-size:.75rem;color:#6b8f75">' + escHtml(p.author_email) + '</span></td>' +
           '<td>' + escHtml(p.channel_name) + '</td>' +
           '<td>' + content + media + '</td>' +
@@ -3151,7 +3151,7 @@ async function loadMarketplaceBookings() {
           var waLink = wa
             ? '<a href="https://wa.me/' +
               escHtml(wa) +
-              '" target="_blank" style="color:#7dd3a0">' +
+              '" target="_blank" rel="noopener noreferrer" style="color:#7dd3a0">' +
               escHtml(b.whatsapp) +
               "</a>"
             : escHtml(b.whatsapp || "—");
