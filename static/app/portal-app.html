@@ -3953,6 +3953,23 @@ tr:last-child td{border-bottom:none}
       '</div>' +
       '<div class="form-grid"><div><label class="f-label">Total obtainable marks</label><input class="f-in" id="upMax" type="number" min="1" value="100" /></div>' +
         '<div style="display:flex;align-items:flex-end"><button class="btn sm ghost" type="button" onclick="upLoadStudents()">↻ Reload students</button></div></div>' +
+      '<div class="panel" style="margin:4px 0 14px;background:#f8fafc">' +
+        '<h3 style="margin:0 0 6px">➕ Add a score for one student</h3>' +
+        '<p class="mhint" style="margin-bottom:10px">Pick the student from the dropdown. Enter the CA score and the exam score, then save.</p>' +
+        '<div class="form-grid"><div><label class="f-label">Student *</label><select class="f-in" id="upStudent" onchange="upPickStudent()"><option value="">Pick a class first</option></select></div></div>' +
+        '<div id="upOne" style="display:none">' +
+          '<div class="form-grid">' +
+            '<div><label class="f-label">CA score</label><input class="f-in" id="upOneCa" type="number" min="0" step="0.5" /></div>' +
+            '<div><label class="f-label">Exam score</label><input class="f-in" id="upOneEx" type="number" min="0" step="0.5" /></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<button class="btn" type="button" onclick="upSaveOne(\'draft\')">💾 Save this student\'s score</button>' +
+            '<button class="btn ghost" type="button" onclick="upSaveOne(\'submitted\')">📤 Send to admin</button>' +
+            '<span class="muted" id="upOneMsg" style="font-size:13px"></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<h3 style="margin:16px 0 6px">📋 Full class list</h3>' +
       '<div id="upRows"><div class="empty">Pick a class to load its students.</div></div>' +
       '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
         '<button class="btn" onclick="upSaveSheet(\'draft\')">💾 Save scores</button>' +
@@ -3978,11 +3995,20 @@ tr:last-child td{border-bottom:none}
   }
   /* The roll comes from the class, not from typing names: once a class is
      picked, every student in it is listed with their ID. */
-  window.upLoadStudents = function () {
+  window.__upStudents = [];
+  window.__upSheet = null;
+  window.__upPickId = "";
+  window.upLoadStudents = function (keepPick) {
     var cls = ($("upCls") && $("upCls").value) || "";
     var subj = ($("upSubj") && $("upSubj").value) || "";
     var box = $("upRows"); if (!box) return;
-    if (!cls) { box.innerHTML = '<div class="empty">Pick a class to load its students.</div>'; return; }
+    if (!keepPick) window.__upPickId = "";
+    if (!cls) {
+      box.innerHTML = '<div class="empty">Pick a class to load its students.</div>';
+      var s0 = $("upStudent"); if (s0) s0.innerHTML = '<option value="">Pick a class first</option>';
+      var o0 = $("upOne"); if (o0) o0.style.display = "none";
+      return;
+    }
     box.innerHTML = '<div class="empty">Loading ' + esc(cls) + ' students…</div>';
     Promise.all([
       officeApi("/students?class_name=" + encodeURIComponent(cls)),
@@ -4002,6 +4028,26 @@ tr:last-child td{border-bottom:none}
       }
       var prev = {};
       (sheet ? (sheet.rows || []) : []).forEach(function (r) { prev[String(r.student_name || "").toLowerCase()] = r; });
+      window.__upStudents = students;
+      window.__upSheet = sheet;
+      var stuSel = $("upStudent");
+      if (stuSel) {
+        var keep = keepPick ? (window.__upPickId || "") : "";
+        stuSel.innerHTML = students.length
+          ? '<option value="">Pick a student</option>' + students.map(function (st) {
+              var key = String(st.student_id || st.full_name || "");
+              return '<option value="' + esc(key) + '">' + esc(st.full_name) + (st.student_id ? " — " + esc(st.student_id) : "") + '</option>';
+            }).join("")
+          : '<option value="">No students in this class</option>';
+        window.__upPickId = keep;
+        if (keep && students.some(function (st) { return String(st.student_id || st.full_name || "") === keep; })) {
+          stuSel.value = keep;
+          window.upPickStudent(true);
+        } else {
+          window.__upPickId = "";
+          var o1 = $("upOne"); if (o1) o1.style.display = "none";
+        }
+      }
       if (!students.length) {
         box.innerHTML = '<div class="empty">No students in ' + esc(cls) + ' yet. <button class="btn sm" onclick="showPage(\'students\')">Add students</button></div>';
         return;
@@ -4019,6 +4065,74 @@ tr:last-child td{border-bottom:none}
       box.innerHTML = (sheet ? '<p class="mhint" style="margin-bottom:8px">Loaded the saved <strong>' + esc(subj) + '</strong> sheet (' + esc(sheet.status || "draft") + ') — saving replaces it.</p>' : '') +
         tbl(["#", "Student", "Student ID", "CA", "Exam", "Saved"], rows);
     }).catch(function (e) { box.innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>'; });
+  };
+  window.upPickStudent = function (silent) {
+    var sel = $("upStudent"); if (!sel) return;
+    var key = sel.value || "";
+    window.__upPickId = key;
+    var box = $("upOne"); if (!box) return;
+    var msg = $("upOneMsg");
+    if (!key) { box.style.display = "none"; return; }
+    var st = (window.__upStudents || []).filter(function (x) { return String(x.student_id || x.full_name || "") === key; })[0];
+    if (!st) { box.style.display = "none"; return; }
+    var subj = ($("upSubj") && $("upSubj").value) || "";
+    var sheet = window.__upSheet;
+    var row = null;
+    if (sheet && (!subj || (sheet.subject || "").toLowerCase() === subj.toLowerCase())) {
+      row = (sheet.rows || []).filter(function (r) { return String(r.student_name || "").toLowerCase() === String(st.full_name || "").toLowerCase(); })[0] || null;
+    }
+    $("upOneCa").value = row && row.ca != null ? row.ca : "";
+    $("upOneEx").value = row && row.exam != null ? row.exam : "";
+    box.style.display = "";
+    if (msg) {
+      if (silent && window.__upOneMsg) { msg.textContent = window.__upOneMsg; window.__upOneMsg = ""; }
+      else if (row) msg.textContent = "Already saved for this student — edit and save to replace.";
+      else msg.textContent = "";
+    }
+  };
+  window.upSaveOne = function (status) {
+    var cls = ($("upCls").value || "").trim(), subj = ($("upSubj").value || "").trim();
+    if (!cls) return toastErr("Pick a class first.");
+    if (!subj) return toastErr("Pick the subject you are entering.");
+    var sel = $("upStudent"); var key = sel ? sel.value : "";
+    if (!key) return toastErr("Pick a student from the dropdown.");
+    var st = (window.__upStudents || []).filter(function (x) { return String(x.student_id || x.full_name || "") === key; })[0];
+    if (!st) return toastErr("Pick a student from the dropdown.");
+    var caRaw = ($("upOneCa").value || "").trim(), exRaw = ($("upOneEx").value || "").trim();
+    if (caRaw === "" && exRaw === "") return toastErr("Enter the CA score or the exam score.");
+    var ca = parseFloat(caRaw), ex = parseFloat(exRaw);
+    if (isNaN(ca)) ca = 0;
+    if (isNaN(ex)) ex = 0;
+    if (ca < 0 || ex < 0) return toastErr("Scores cannot be negative.");
+    var sheet = window.__upSheet;
+    var sameSheet = sheet && (sheet.subject || "").toLowerCase() === subj.toLowerCase();
+    var rows = [];
+    if (sameSheet) {
+      // Keep every other student already saved on this sheet.
+      (sheet.rows || []).forEach(function (r) {
+        var o = { student_name: r.student_name, reg_number: r.reg_number || null, ca: r.ca || 0, exam: r.exam || 0 };
+        if (r.mid_term) o.mid_term = r.mid_term;
+        if (r.remark) o.remark = r.remark;
+        if (r.scores) o.scores = r.scores;
+        rows.push(o);
+      });
+    }
+    var who = String(st.full_name || "").toLowerCase();
+    rows = rows.filter(function (r) { return String(r.student_name || "").toLowerCase() !== who; });
+    rows.push({ student_name: st.full_name, reg_number: st.student_id || null, ca: ca, exam: ex });
+    var prevStatus = sameSheet ? (sheet.status || "draft") : "draft";
+    var want = status === "submitted" ? "submitted" : (prevStatus === "submitted" || prevStatus === "published" ? prevStatus : "draft");
+    var msg = $("upOneMsg"); if (msg) msg.textContent = "Saving…";
+    api("/results/upload", { method: "POST", body: {
+      class_name: cls, subject: subj, term: ($("upTerm").value || ""), session: ($("upSession").value || "").trim(),
+      max_score: parseFloat($("upMax").value) || 100, rows: rows, status: want,
+    } }).then(function (d) {
+      if (d && d.sheet) window.__upSheet = d.sheet;
+      window.__upOneMsg = want === "submitted" ? "Sent to admin ✓" : "Saved ✓";
+      toast(want === "submitted" ? "📤 " + st.full_name + " sent to the admin" : "✓ " + st.full_name + " saved");
+      upSheets();
+      window.upLoadStudents(true);
+    }).catch(function (e) { if (msg) msg.textContent = ""; toastErr(e); });
   };
   window.upSaveSheet = function (status) {
     var cls = ($("upCls").value || "").trim(), subj = ($("upSubj").value || "").trim();
