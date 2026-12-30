@@ -110,6 +110,11 @@ public sealed class StateSnapshot
     [JsonPropertyName("preview_mode")] public bool PreviewMode { get; set; }
     [JsonPropertyName("allowed_sites")] public List<string> AllowedSites { get; set; } = new();
     [JsonPropertyName("approved_apps")] public List<string> ApprovedApps { get; set; } = new();
+    [JsonPropertyName("blocked_apps")] public List<string> BlockedApps { get; set; } = new();
+    [JsonPropertyName("blocked_domains")] public List<string> BlockedDomains { get; set; } = new();
+    // Study timer owned by the guard: none | countdown | elapsed.
+    [JsonPropertyName("timer_mode")] public string TimerMode { get; set; } = "none";
+    [JsonPropertyName("timer_minutes")] public int TimerMinutes { get; set; }
     [JsonPropertyName("study_home_url")] public string StudyHomeUrl { get; set; } = SlConstants.StudyHomeUrl;
     [JsonPropertyName("policy_version")] public int PolicyVersion { get; set; }
     [JsonPropertyName("subscription")] public SubscriptionInfo? Subscription { get; set; }
@@ -181,6 +186,17 @@ public sealed class GuardState
     [JsonPropertyName("device_uid")] public string DeviceUid { get; set; } = "";
     [JsonPropertyName("allowed_sites")] public List<string> AllowedSites { get; set; } = new();
     [JsonPropertyName("approved_apps")] public List<string> ApprovedApps { get; set; } = new();
+    [JsonPropertyName("blocked_apps")] public List<string> BlockedApps { get; set; } = new();
+    [JsonPropertyName("blocked_domains")] public List<string> BlockedDomains { get; set; } = new();
+    // Guard-owned monotonic study timer, encrypted inside the DPAPI vault.
+    [JsonPropertyName("timer_mode")] public string TimerMode { get; set; } = "none";
+    [JsonPropertyName("timer_target_seconds")] public long TimerTargetSeconds { get; set; }
+    [JsonPropertyName("timer_elapsed_seconds")] public long TimerElapsedSeconds { get; set; }
+    [JsonPropertyName("timer_remaining_seconds")] public long TimerRemainingSeconds { get; set; }
+    [JsonPropertyName("timer_started_utc")] public string TimerStartedUtc { get; set; } = "";
+    [JsonPropertyName("timer_last_tick_utc")] public string TimerLastTickUtc { get; set; } = "";
+    // idle | running | completed
+    [JsonPropertyName("timer_phase")] public string TimerPhase { get; set; } = "idle";
     [JsonPropertyName("policy_version")] public int PolicyVersion { get; set; }
     [JsonPropertyName("subscription_status")] public string SubscriptionStatus { get; set; } = "TRIAL";
     [JsonPropertyName("subscription_plan")] public string? SubscriptionPlan { get; set; }

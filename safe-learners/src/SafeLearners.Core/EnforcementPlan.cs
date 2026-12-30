@@ -185,9 +185,15 @@ public static class EnforcementPlanner
 
     // ------------------------------------------------------------ Chrome policy
 
+    /// <summary>
+    /// Smart web filtering while ACTIVE: users can browse freely for research,
+    /// but video/streaming, social media, adult sites and admin-added domains
+    /// are blocked. No URLBlocklist [*] wall is used.
+    /// </summary>
     public static List<PolicyValue> BuildChromePolicyValues(
         IEnumerable<string>? allowedSites,
-        IEnumerable<string>? paymentDomains = null)
+        IEnumerable<string>? paymentDomains = null,
+        IEnumerable<string>? blockedDomains = null)
     {
         var values = new List<PolicyValue>
         {
@@ -195,54 +201,50 @@ public static class EnforcementPlanner
             new(ChromeKey, "DeveloperToolsAvailability", RegistryValueKind.DWord, 2),
             new(ChromeKey, "BrowserAddPersonEnabled", RegistryValueKind.DWord, 0),
             new(ChromeKey, "BrowserGuestModeEnabled", RegistryValueKind.DWord, 0),
-            new(ChromeKey, "DownloadRestrictions", RegistryValueKind.DWord, 3),
-            new(ChromeKey, "TaskManagerEndProcessEnabled", RegistryValueKind.DWord, 0),
-            new(ChromeKey, "PrintingEnabled", RegistryValueKind.DWord, 0),
-            new(ChromeKey, "DefaultBrowserSettingEnabled", RegistryValueKind.DWord, 0),
-            new(ChromeKey, "PasswordManagerEnabled", RegistryValueKind.DWord, 0),
             new(ChromeKey, "SafeBrowsingEnabled", RegistryValueKind.DWord, 1),
             new(ChromeKey, "PromotionalTabsEnabled", RegistryValueKind.DWord, 0),
+            new(ChromeKey, "ForceGoogleSafeSearch", RegistryValueKind.DWord, 1),
+            new(ChromeKey, "ForceYouTubeRestrict", RegistryValueKind.DWord, 2),
+            new(ChromeKey, "DnsOverHttpsMode", RegistryValueKind.String, "off"),
             new(ChromeKey + "\\ExtensionInstallBlocklist", "1", RegistryValueKind.String, "*"),
-            new(ChromeKey + "\\URLBlocklist", "1", RegistryValueKind.String, "*"),
         };
 
         var index = 1;
-        values.Add(new PolicyValue(ChromeKey + "\\URLAllowlist", (index++).ToString(),
-            RegistryValueKind.String, SlConstants.StudyHomeAllowPattern));
-
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SlConstants.StudyHomeAllowPattern };
-        foreach (var pattern in SlConstants.InternalAllowPatterns)
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in SlConstants.DefaultBlockedDomains.Concat(blockedDomains ?? Array.Empty<string>()))
         {
-            if (seen.Add(pattern))
-                values.Add(new PolicyValue(ChromeKey + "\\URLAllowlist", (index++).ToString(),
-                    RegistryValueKind.String, pattern));
-        }
-        foreach (var raw in allowedSites ?? Array.Empty<string>())
-        {
-            var site = (raw ?? "").Trim();
-            if (site.Length == 0 || !seen.Add(site)) continue;
-            values.Add(new PolicyValue(ChromeKey + "\\URLAllowlist", (index++).ToString(),
-                RegistryValueKind.String, site));
-        }
-        foreach (var raw in paymentDomains ?? Array.Empty<string>())
-        {
-            var site = (raw ?? "").Trim();
-            if (site.Length == 0 || !seen.Add(site)) continue;
-            values.Add(new PolicyValue(ChromeKey + "\\URLAllowlist", (index++).ToString(),
-                RegistryValueKind.String, site));
+            var domain = NormalizeDomain(raw);
+            if (domain.Length == 0 || patternSeen(seen, domain)) continue;
+            values.Add(new PolicyValue(ChromeKey + "\\URLBlocklist", (index++).ToString(),
+                RegistryValueKind.String, domain));
         }
         return values;
     }
 
+    private static bool patternSeen(HashSet<string> seen, string domain) => !seen.Add(domain);
+
+    public static string NormalizeDomain(string? raw)
+    {
+        var value = (raw ?? "").Trim().ToLowerInvariant();
+        if (value.StartsWith("http://")) value = value[7..];
+        else if (value.StartsWith("https://")) value = value[8..];
+        var slash = value.IndexOf('/');
+        if (slash >= 0) value = value[..slash];
+        if (value.StartsWith("www.")) value = value[4..];
+        value = value.Trim('.');
+        return value;
+    }
+
     public static PolicyPlan BuildChromePlan(
         IEnumerable<string>? allowedSites,
-        IEnumerable<string>? paymentDomains = null)
+        IEnumerable<string>? paymentDomains = null,
+        IEnumerable<string>? blockedDomains = null)
     {
         var plan = new PolicyPlan();
         plan.ClearKeys.Add(ChromeKey + "\\URLBlocklist");
         plan.ClearKeys.Add(ChromeKey + "\\URLAllowlist");
         plan.ClearKeys.Add(ChromeKey + "\\ExtensionInstallBlocklist");
-        plan.SetValues.AddRange(BuildChromePolicyValues(allowedSites, paymentDomains));
+        plan.SetValues.AddRange(BuildChromePolicyValues(allowedSites, paymentDomains, blockedDomains));
         return plan;
     }
 
@@ -255,12 +257,10 @@ public static class EnforcementPlanner
         var control = "\"" + SlConstants.ControlAppPath + "\"";
         var values = new List<PolicyValue>
         {
-            // Task Manager, Registry Editor, lock workstation
+            // Task Manager, Registry Editor and Run dialog are bypass tools
+            // and stay blocked while ACTIVE. Win+L lock stays available.
             new(PoliciesSystemKey, "DisableTaskMgr", RegistryValueKind.DWord, 1),
             new(PoliciesSystemKey, "DisableRegistryTools", RegistryValueKind.DWord, 1),
-            new(PoliciesSystemKey, "DisableLockWorkstation", RegistryValueKind.DWord, 1),
-            // Flexible managed desktop: keep Start menu, Windows key and
-            // shutdown/restart available. Only the Run dialog stays blocked.
             new(PoliciesExplorerKey, "NoRun", RegistryValueKind.DWord, 1),
             new(PoliciesExplorerKey, "NoClose", RegistryValueKind.DWord, 0),
             new(PoliciesExplorerKey, "NoWinKeys", RegistryValueKind.DWord, 0),
@@ -292,7 +292,7 @@ public static class EnforcementPlanner
     {
         var values = new List<PolicyValue>();
         var handler = "\"" + SlConstants.ControlAppPath + "\" " + SlConstants.BlockedFileSwitch + " \"%1\"";
-        values.Add(new PolicyValue(BlockedVideoKey, "", RegistryValueKind.String, "Video file (blocked by Safe Learners)"));
+        values.Add(new PolicyValue(BlockedVideoKey, "", RegistryValueKind.String, SlConstants.VideoLockedTitle));
         values.Add(new PolicyValue(BlockedVideoKey + "\\DefaultIcon", "", RegistryValueKind.String, "%SystemRoot%\\System32\\shell32.dll,4"));
         values.Add(new PolicyValue(BlockedVideoKey + "\\shell\\open\\command", "", RegistryValueKind.String, handler));
         foreach (var ext in SlConstants.VideoExtensions)
@@ -342,7 +342,6 @@ public static class EnforcementPlanner
             new("bcdedit.exe", "/set {default} bootmenupolicy legacy", 10000),
             new("bcdedit.exe", "/set {default} recoveryenabled No", 10000),
             new("bcdedit.exe", "/set {bootmgr} displaybootmenu no", 10000),
-            new("DisplaySwitch.exe", "/internal", 8000),
             PowerShellCommand(EjectRemovableScript, 30000),
             new("sc.exe", "config SafeLearnersGuard start= auto", 10000),
             new("sc.exe", "failure SafeLearnersGuard reset= 0 actions= restart/0/restart/0/restart/0", 10000),
@@ -373,10 +372,11 @@ public static class EnforcementPlanner
         bool isHomeEdition,
         IEnumerable<string>? allowedSites,
         IEnumerable<string>? paymentDomains,
-        IEnumerable<string>? approvedApps)
+        IEnumerable<string>? approvedApps,
+        IEnumerable<string>? blockedDomains = null)
     {
         var plan = new PolicyPlan();
-        var chrome = BuildChromePlan(allowedSites, paymentDomains);
+        var chrome = BuildChromePlan(allowedSites, paymentDomains, blockedDomains);
         plan.ClearKeys.AddRange(chrome.ClearKeys);
         plan.SetValues.AddRange(chrome.SetValues);
         plan.SetValues.AddRange(BuildOsRegistryValues(isHomeEdition, approvedApps));
@@ -385,10 +385,11 @@ public static class EnforcementPlanner
         return plan;
     }
 
-    public static PolicyPlan BuildOsPlan(bool isHomeEdition, IEnumerable<string>? approvedApps = null)
+    public static PolicyPlan BuildOsPlan(bool isHomeEdition, IEnumerable<string>? approvedApps = null, IEnumerable<string>? blockedDomains = null)
     {
         var plan = new PolicyPlan();
         plan.SetValues.AddRange(BuildOsRegistryValues(isHomeEdition, approvedApps));
+        _ = blockedDomains;
         plan.Commands.AddRange(BuildActiveCommands(isHomeEdition, approvedApps));
         plan.Notes.Add("ACTIVE: OS lockdown");
         return plan;
@@ -482,22 +483,26 @@ public static class EnforcementPlanner
 
     public static string BuildEnterpriseLockdownScript(IEnumerable<string>? approvedApps = null)
     {
-        var xml = BuildAppLockerXml(approvedApps).Replace("'@", "' @");
-        return $@"
+        // Background VPN-style engine: normal Windows apps (Office, CorelDRAW,
+        // PDF readers, File Explorer, Notepad) run freely. Do NOT apply a
+        // default-deny AppLocker allowlist. Clear any old AppLocker/Shell
+        // Launcher policy left by an earlier kiosk build.
+        _ = approvedApps;
+        return @"
 $ErrorActionPreference = 'SilentlyContinue'
-$xml = @'
-{xml}
-'@
-try {{ Set-AppLockerPolicy -XmlPolicy $xml -ErrorAction SilentlyContinue }} catch {{}}
-# Flexible managed desktop: do NOT replace explorer.exe with a custom shell.
-# Remove any Shell Launcher setting left by an older build.
-try {{
+try {
+  $tmp = Join-Path $env:TEMP 'sl_applocker_empty.xml'
+  '<AppLockerPolicy Version=""1"" />' | Set-Content -Encoding UTF8 $tmp
+  Set-AppLockerPolicy -XmlPolicy $tmp -ErrorAction SilentlyContinue
+  Remove-Item $tmp -ErrorAction SilentlyContinue
+} catch {}
+try {
   $ns = 'root\standardcimv2\embedded'
   $cls = [wmiclass]'\\localhost\root\standardcimv2\embedded:WESL_UserSetting'
   $all = Get-CimInstance -Namespace $ns -ClassName WESL_UserSetting -ErrorAction SilentlyContinue
-  foreach ($s in $all) {{ try {{ $cls.RemoveCustomShell($s.Sid) | Out-Null }} catch {{}} }}
-  try {{ $cls.SetEnabled($false) | Out-Null }} catch {{}}
-}} catch {{}}
+  foreach ($s in $all) { try { $cls.RemoveCustomShell($s.Sid) | Out-Null } catch {} }
+  try { $cls.SetEnabled($false) | Out-Null } catch {}
+} catch {}
 ";
     }
 
@@ -575,7 +580,7 @@ public static class ProcessPolicy
     {
         if (string.IsNullOrWhiteSpace(commandLine)) return false;
         return Regex.IsMatch(commandLine,
-            @"\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp)(\s|""|$|[?#])",
+            @"\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|ts)(\s|""|$|[?#])",
             RegexOptions.IgnoreCase);
     }
 
@@ -618,16 +623,22 @@ public static class ProcessPolicy
     }
 
     /// <summary>
-    /// Returns true when the process must be terminated while ACTIVE.
-    /// Chrome child processes (--type=...) are left to their browser parent.
+    /// Smart App-Restriction denylist while ACTIVE. Productive software
+    /// (Office, CorelDRAW, PDF readers, File Explorer, Notepad, documents)
+    /// runs normally. Social media, video/streaming, gaming, bypass tools and
+    /// admin-blocked apps are terminated. Chrome is always allowed because the
+    /// machine-wide Chrome Enterprise policy does the web filtering.
     /// </summary>
     public static bool IsBlocked(
         string? processName,
         string? commandLine,
         string? executablePath,
         IEnumerable<string>? approvedApps,
+        IEnumerable<string>? blockedApps = null,
         string managedChromeDataDir = SlConstants.ChromeDataDir)
     {
+        _ = approvedApps;
+        _ = managedChromeDataDir;
         var name = NormalizeName(processName);
         if (name.Length == 0) return false;
         if (name is "system" or "idle") return false;
@@ -639,29 +650,40 @@ public static class ProcessPolicy
             return !IsExpectedBinaryPath(name, executablePath);
         }
 
-        if (name == "chrome")
-        {
-            var cmd = commandLine ?? "";
-            if (cmd.Contains("--type=", StringComparison.OrdinalIgnoreCase)) return false;
-            return !IsManagedChromeCommandLine(cmd, managedChromeDataDir);
-        }
+        // Chrome is allowed for all profiles; web blocking is policy based.
+        if (name == "chrome") return false;
 
         // Video files are locked while ACTIVE (process/handler check).
         if (HasBlockedVideoExtension(commandLine)) return true;
 
-        // Hard deny: browsers, social media, games and system tools cannot be
-        // approved. Managed Chrome is handled above and stays the only browser.
+        // Built-in denylist: social, video, gaming and bypass tools.
         if (NeverAllow.Contains(name)) return true;
 
-        if (IsApprovedApp(name, executablePath, approvedApps)) return false;
-        if (SystemAllowlist.Contains(name))
+        // Admin-managed denylist (app name or full executable path).
+        if (IsAdminBlocked(name, executablePath, blockedApps)) return true;
+
+        return false; // everything else is allowed
+    }
+
+    /// <summary>True when an admin-added blocked app matches by name or full path.</summary>
+    public static bool IsAdminBlocked(string processName, string? executablePath, IEnumerable<string>? blockedApps)
+    {
+        var name = NormalizeName(processName);
+        if (name.Length == 0) return false;
+        foreach (var raw in blockedApps ?? Array.Empty<string>())
         {
-            // Fast 50ms path has no path yet; the 250ms WMI pass checks the
-            // real path so a renamed copy of a system binary cannot survive.
-            if (string.IsNullOrWhiteSpace(executablePath)) return false;
-            return !IsExpectedSystemPath(executablePath);
+            var app = (raw ?? "").Trim().Trim('"');
+            if (app.Length == 0) continue;
+            if (app.Contains('\\') || app.Contains('/'))
+            {
+                if (!string.IsNullOrEmpty(executablePath) &&
+                    string.Equals(NormalizePath(executablePath), NormalizePath(app), StringComparison.OrdinalIgnoreCase))
+                    return true;
+                continue;
+            }
+            if (NormalizeName(app) == name) return true;
         }
-        return true; // default deny
+        return false;
     }
 
     public static bool IsBlockedName(string? processName) =>

@@ -93,9 +93,73 @@ public static class WindowsPolicies
     /// device. Calling it again updates URLAllowlist live (Chrome re-reads
     /// policies continuously; no browser restart needed).
     /// </summary>
-    public static void ApplyChromePolicy(IEnumerable<string> allowedSites, IEnumerable<string>? paymentDomains = null)
+    public static void ApplyChromePolicy(IEnumerable<string> allowedSites, IEnumerable<string>? paymentDomains = null, IEnumerable<string>? blockedDomains = null)
     {
-        ApplyPlan(EnforcementPlanner.BuildChromePlan(allowedSites, paymentDomains));
+        ApplyPlan(EnforcementPlanner.BuildChromePlan(allowedSites, paymentDomains, blockedDomains));
+    }
+
+    // ------------------------------------------------ hosts / DNS fallback
+
+    private static string HostsPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
+
+    private const string HostsBegin = "# SafeLearners BEGIN";
+    private const string HostsEnd = "# SafeLearners END";
+
+    /// <summary>
+    /// Writes the hosts-file fallback block for the default + admin denylist
+    /// so blocked domains stay blocked in other browsers and apps too.
+    /// </summary>
+    public static void WriteHostsBlock(IEnumerable<string>? adminDomains = null)
+    {
+        try
+        {
+            RemoveHostsBlock();
+            var domains = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in SlConstants.DefaultBlockedDomains.Concat(adminDomains ?? Array.Empty<string>()))
+            {
+                var d = EnforcementPlanner.NormalizeDomain(raw);
+                if (d.Length == 0 || !seen.Add(d)) continue;
+                domains.Add(d);
+            }
+            if (domains.Count == 0) return;
+            var lines = new List<string> { HostsBegin };
+            foreach (var d in domains)
+            {
+                lines.Add("0.0.0.0 " + d);
+                if (!d.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) lines.Add("0.0.0.0 www." + d);
+            }
+            lines.Add(HostsEnd);
+            File.AppendAllLines(HostsPath, lines);
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(Log, "Could not write hosts block: " + ex.Message);
+        }
+    }
+
+    public static void RemoveHostsBlock()
+    {
+        try
+        {
+            if (!File.Exists(HostsPath)) return;
+            var all = File.ReadAllLines(HostsPath);
+            var kept = new List<string>();
+            var inside = false;
+            var changed = false;
+            foreach (var line in all)
+            {
+                if (line.Trim() == HostsBegin) { inside = true; changed = true; continue; }
+                if (line.Trim() == HostsEnd) { inside = false; changed = true; continue; }
+                if (!inside) kept.Add(line);
+            }
+            if (changed) File.WriteAllLines(HostsPath, kept);
+        }
+        catch (Exception ex)
+        {
+            SlLog.Write(Log, "Could not remove hosts block: " + ex.Message);
+        }
     }
 
     /// <summary>Deletes all Chrome policies so personal browsing works again.</summary>
@@ -217,11 +281,11 @@ public static class WindowsPolicies
 
     // --------------------------------------------------------- OS lockdown
 
-    public static void ApplyOsLockdown(bool isHomeEdition, IEnumerable<string>? approvedApps = null, bool applyEnterprise = true)
+    public static void ApplyOsLockdown(bool isHomeEdition, IEnumerable<string>? approvedApps = null, bool applyEnterprise = true, IEnumerable<string>? blockedDomains = null)
     {
         EnsureDirectories();
         SaveMediaAssociationBackup();
-        var plan = EnforcementPlanner.BuildOsPlan(isHomeEdition, approvedApps);
+        var plan = EnforcementPlanner.BuildOsPlan(isHomeEdition, approvedApps, blockedDomains);
         if (!applyEnterprise && !isHomeEdition)
         {
             plan.Commands.RemoveAll(c => c.File.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase) &&
@@ -229,7 +293,7 @@ public static class WindowsPolicies
                                              EnforcementPlanner.BuildEnterpriseLockdownScript(approvedApps))));
         }
         ApplyPlan(plan);
-        ForcePrimaryDisplayOnly();
+        WriteHostsBlock(blockedDomains);
         SlLog.Write(Log, "OS lockdown applied (edition=" + (isHomeEdition ? "Home" : "Pro+)") + ")");
     }
 
@@ -254,7 +318,6 @@ public static class WindowsPolicies
                     EnforcementPlanner.BuildEnterpriseLockdownScript(approvedApps)))) continue;
             RunHidden(command.File, command.Args, command.TimeoutMs);
         }
-        ForcePrimaryDisplayOnly();
         EjectRemovableDrives();
     }
 
@@ -315,6 +378,7 @@ public static class WindowsPolicies
         EnsureDirectories();
         ApplyPlan(EnforcementPlanner.BuildRollbackPlan());
         RestoreMediaAssociations();
+        RemoveHostsBlock();
         RestoreExtendedDisplay();
 
         // Start explorer.exe if it is not running.
@@ -347,8 +411,8 @@ public static class WindowsPolicies
         }
     }
 
-    /// <summary>Kills every unapproved process using the default-deny process policy.</summary>
-    public static int KillBlockedProcessesFast(IEnumerable<string>? approvedApps = null)
+    /// <summary>Kills every denylisted process (social, video, gaming, bypass tools).</summary>
+    public static int KillBlockedProcessesFast(IEnumerable<string>? approvedApps = null, IEnumerable<string>? blockedApps = null)
     {
         var killed = 0;
         Process[] processes;
@@ -360,7 +424,7 @@ public static class WindowsPolicies
             {
                 var name = proc.ProcessName;
                 if (name.Equals("chrome", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!ProcessPolicy.IsBlocked(name, null, null, approvedApps)) continue;
+                if (!ProcessPolicy.IsBlocked(name, null, null, approvedApps, blockedApps)) continue;
                 proc.Kill(true);
                 killed++;
             }
@@ -374,7 +438,7 @@ public static class WindowsPolicies
     /// validates approved-app paths, kills unmanaged Chrome browsers and
     /// terminates every other unapproved process while ACTIVE.
     /// </summary>
-    public static int EnforceAllProcessesWmi(IEnumerable<string>? approvedApps = null)
+    public static int EnforceAllProcessesWmi(IEnumerable<string>? approvedApps = null, IEnumerable<string>? blockedApps = null)
     {
         var killed = 0;
         try
@@ -388,7 +452,7 @@ public static class WindowsPolicies
                 var name = obj["Name"]?.ToString() ?? "";
                 var cmd = obj["CommandLine"]?.ToString() ?? "";
                 var exe = obj["ExecutablePath"]?.ToString() ?? "";
-                if (!ProcessPolicy.IsBlocked(name, cmd, exe, approvedApps)) continue;
+                if (!ProcessPolicy.IsBlocked(name, cmd, exe, approvedApps, blockedApps)) continue;
                 var videoBlocked = ProcessPolicy.HasBlockedVideoExtension(cmd);
                 try
                 {

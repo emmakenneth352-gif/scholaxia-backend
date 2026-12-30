@@ -22,15 +22,16 @@ internal static class Program
             try
             {
                 Directory.CreateDirectory(SlConstants.LogsDir);
-                File.AppendAllText(Path.Combine(SlConstants.LogsDir, "blocked-media.log"),
-                    $"{DateTimeOffset.UtcNow:O} [file-open] {file}{Environment.NewLine}");
+                File.AppendAllText(SlConstants.BlockedMediaLogPath,
+                    $"{DateTimeOffset.UtcNow:O} [file-open] {name}" + Environment.NewLine);
                 File.AppendAllText(SlConstants.ControlLogPath,
-                    $"{DateTimeOffset.UtcNow:O} Blocked by Study Policy (video): {file}{Environment.NewLine}");
+                    $"{DateTimeOffset.UtcNow:O} Video locked: {name}" + Environment.NewLine);
             }
             catch { }
             MessageBox.Show(
-                "Blocked by Study Policy\n\n" + name + "\n\nVideo files cannot open while Study Mode is active.\n" +
-                "Documents (Word, Excel, PowerPoint, PDF, text) open normally.",
+                "Video Locked by Safe Learners Policy\n\n" + name + "\n\n" +
+                "Video files cannot open while protection is active.\n" +
+                "Documents (Word, Excel, PowerPoint, PDF, CorelDRAW, text) open normally.",
                 "Safe Learners", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }

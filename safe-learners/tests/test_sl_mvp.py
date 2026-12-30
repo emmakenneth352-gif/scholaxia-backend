@@ -281,6 +281,44 @@ async def run_flow(client, Session):
     app_del = await client.delete(f"/api/sl/admin/approved-apps/{app_id}", headers=admin_headers)
     check("admin deletes approved app", app_del.status_code == 200 and app_del.json()["ok"] is True)
 
+    # Background focus engine: admin-blocked apps, blocked domains and timer.
+    bad_blocked = await client.post("/api/sl/admin/blocked-apps", headers=admin_headers, json={"executable_path": "..\\evil.exe"})
+    check("invalid blocked app path rejected", bad_blocked.status_code == 400)
+    bapp = await client.post("/api/sl/admin/blocked-apps", headers=admin_headers, json={"name": "Guessr", "executable_path": "GeoGuessr.exe"})
+    check("admin adds blocked app", bapp.status_code == 201 and bapp.json()["executable_path"] == "GeoGuessr.exe")
+    bapp_id = bapp.json()["id"]
+    bdom = await client.post("/api/sl/admin/blocked-domains", headers=admin_headers, json={"domain": "https://www.games.example.com/"})
+    check("admin adds blocked domain (normalised)", bdom.status_code == 201 and bdom.json()["domain"] == "games.example.com")
+    bdom_id = bdom.json()["id"]
+    hb_block = await client.post("/api/sl/device/heartbeat", headers=student_headers, json={})
+    snap_block = sl_signing.verify_document(hb_block.json()["snapshot"]["token"])
+    check("blocked apps and domains reach the signed snapshot",
+          snap_block.get("blocked_apps") == ["GeoGuessr.exe"] and snap_block.get("blocked_domains") == ["games.example.com"])
+    blast = await client.get("/api/sl/admin/blocked-apps", headers=admin_headers)
+    check("admin lists blocked apps", blast.status_code == 200 and len(blast.json()["apps"]) == 1)
+    boff = await client.patch(f"/api/sl/admin/blocked-apps/{bapp_id}", headers=admin_headers, json={"is_enabled": False})
+    check("admin disables blocked app", boff.status_code == 200 and boff.json()["is_enabled"] is False)
+    bdel = await client.delete(f"/api/sl/admin/blocked-apps/{bapp_id}", headers=admin_headers)
+    check("admin deletes blocked app", bdel.status_code == 200 and bdel.json()["ok"] is True)
+    bdlist = await client.get("/api/sl/admin/blocked-domains", headers=admin_headers)
+    check("admin lists blocked domains", bdlist.status_code == 200 and len(bdlist.json()["domains"]) == 1)
+    bdoff = await client.patch(f"/api/sl/admin/blocked-domains/{bdom_id}", headers=admin_headers, json={"is_enabled": False})
+    check("admin disables blocked domain", bdoff.status_code == 200 and bdoff.json()["is_enabled"] is False)
+    bddel = await client.delete(f"/api/sl/admin/blocked-domains/{bdom_id}", headers=admin_headers)
+    check("admin deletes blocked domain", bddel.status_code == 200 and bddel.json()["ok"] is True)
+    bad_timer = await client.post(f"/api/sl/admin/devices/{device_id}/timer", headers=admin_headers, json={"mode": "countdown", "minutes": 0})
+    check("countdown timer needs at least 1 minute", bad_timer.status_code == 400)
+    timer_set = await client.post(f"/api/sl/admin/devices/{device_id}/timer", headers=admin_headers, json={"mode": "countdown", "minutes": 25})
+    check("admin sets countdown study timer", timer_set.status_code == 200 and timer_set.json()["timer_minutes"] == 25)
+    hb_timer = await client.post("/api/sl/device/heartbeat", headers=student_headers, json={
+        "timer_mode": "countdown", "timer_elapsed_seconds": 120, "timer_remaining_seconds": 1380, "timer_phase": "running"})
+    snap_timer = sl_signing.verify_document(hb_timer.json()["snapshot"]["token"])
+    dev_timer = hb_timer.json()["device"]
+    check("timer config reaches signed snapshot", snap_timer.get("timer_mode") == "countdown" and snap_timer.get("timer_minutes") == 25)
+    check("guard timer report stored on device", dev_timer.get("last_timer_elapsed_seconds") == 120 and dev_timer.get("last_timer_remaining_seconds") == 1380 and dev_timer.get("last_timer_phase") == "running")
+    timer_off = await client.post(f"/api/sl/admin/devices/{device_id}/timer", headers=admin_headers, json={"mode": "none", "minutes": 0})
+    check("admin can turn study timer off", timer_off.status_code == 200 and timer_off.json()["timer_mode"] == "none")
+
     # Force-open URL command.
     opened = await client.post(f"/api/sl/admin/devices/{device_id}/open-url", headers=admin_headers, json={"url": "https://www.khanacademy.org/math"})
     snap = sl_signing.verify_document(opened.json()["snapshot"]["token"])

@@ -262,15 +262,14 @@ internal sealed class SessionContext : ApplicationContext
             return (IntPtr)1;
         }
 
-        // Flexible managed desktop: Windows key, Start menu, Alt+Tab, Win+E
-        // (File Explorer), F11/F12 and normal navigation stay available.
-        // Only bypass tools and the Run/lock shortcuts are blocked.
+        // Background engine: Windows key, Start menu, Alt+Tab, Win+E
+        // (File Explorer), Ctrl+Esc, Win+X, Win+L and normal navigation stay available.
+        // Only bypass tools (Task Manager, Run dialog, Chrome DevTools) are blocked.
         var block = false;
         if (ctrl && shift && vk == 0x1B) block = true; // Ctrl+Shift+Esc (Task Manager)
-        if (ctrl && vk == 0x1B) block = true; // Ctrl+Esc (Start bypass)
         if (ctrl && shift && vk == 0x49) block = true; // Ctrl+Shift+I (DevTools)
         var winDown = IsDown(0x5B) || IsDown(0x5C);
-        if (winDown && vk is 0x52 or 0x58 or 0x4C) block = true; // Win+R, Win+X, Win+L
+        if (winDown && vk is 0x52 or 0x4C) block = true; // Win+R, Win+L
 
         if (block)
         {
@@ -388,7 +387,7 @@ internal sealed class StudyBarForm : Form
         {
             Location = new Point(310, 4),
             Height = 32,
-            Width = Math.Max(120, Width - 310 - 512),
+            Width = Math.Max(120, Width - 310 - 606),
             WrapContents = false,
             AutoScroll = true,
             BackColor = Forest,
@@ -398,15 +397,16 @@ internal sealed class StudyBarForm : Form
         _badge = new Label
         {
             AutoSize = false,
-            Width = 206,
+            Width = 300,
             Height = 40,
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(255, 210, 150),
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             Text = "",
+            AutoEllipsis = true,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
         };
-        _badge.Location = new Point(Width - 206 - 302, 0);
+        _badge.Location = new Point(Width - 300 - 302, 0);
         Controls.Add(_badge);
 
         _shutdown = new Button
@@ -415,7 +415,7 @@ internal sealed class StudyBarForm : Form
             Width = 80,
             Height = 28,
             Top = 6,
-            Left = Width - 206 - 94,
+            Left = Width - 300 - 94,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             BackColor = Color.FromArgb(20, 83, 65),
             ForeColor = White,
@@ -432,7 +432,7 @@ internal sealed class StudyBarForm : Form
             Width = 70,
             Height = 28,
             Top = 6,
-            Left = Width - 206 - 16,
+            Left = Width - 300 - 16,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             BackColor = Color.FromArgb(20, 83, 65),
             ForeColor = White,
@@ -485,15 +485,19 @@ internal sealed class StudyBarForm : Form
         if (Width != screen.Width)
         {
             Width = screen.Width;
-            _sitePanel.Width = Math.Max(120, Width - 310 - 512);
-            _badge.Left = Width - 206 - 302;
-            _shutdown.Left = Width - 206 - 94;
-            _restart.Left = Width - 206 - 16;
+            _sitePanel.Width = Math.Max(120, Width - 310 - 606);
+            _badge.Left = Width - 300 - 302;
+            _shutdown.Left = Width - 300 - 94;
+            _restart.Left = Width - 300 - 16;
             _buy.Left = Width - 130;
         }
         var sites = state.AllowedSites ?? new List<string>();
-        // Non-dismissible live monitoring badge.
-        _badge.Text = state.IsMonitored ? "● Monitored Study Session Active" : "Study session active";
+        // Live protection badge + guard-owned study timer.
+        var timer = "";
+        var mode = (state.TimerMode ?? "none").ToLowerInvariant();
+        if (mode == "countdown") timer = "  |  Time left " + FormatClock(state.TimerRemainingSeconds);
+        else if (mode == "elapsed") timer = "  |  Study time " + FormatClock(state.TimerElapsedSeconds);
+        _badge.Text = (state.IsMonitored ? "● Monitored  ·  " : "") + "Protected • Restrictions Active" + timer;
         _badge.ForeColor = state.IsMonitored ? Color.FromArgb(255, 196, 170) : Mint;
 
         var signature = string.Join("|", sites);
@@ -531,6 +535,13 @@ internal sealed class StudyBarForm : Form
             btn.Click += (_, _) => OnSiteButtonClicked(btn);
             _sitePanel.Controls.Add(btn);
         }
+    }
+
+    private static string FormatClock(long seconds)
+    {
+        if (seconds < 0) seconds = 0;
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1 ? $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}" : $"{ts.Minutes:00}:{ts.Seconds:00}";
     }
 
     public event Action<string>? SiteSelected;

@@ -61,6 +61,8 @@ from app.models.sl_mvp import (
     SLAllowedDomain,
     SLApprovedApp,
     SLAuditLog,
+    SLBlockedApp,
+    SLBlockedDomain,
     SLDevice,
     SLMonitoringSession,
     SLOtpVerification,
@@ -229,6 +231,48 @@ async def _allowed_sites(db: AsyncSession, device: SLDevice) -> List[str]:
     return seen
 
 
+async def _blocked_apps(db: AsyncSession, device: SLDevice) -> List[str]:
+    """Enabled admin-managed app denylist entries for this device (global + device)."""
+    try:
+        rows = (
+            await db.execute(
+                select(SLBlockedApp).where(
+                    SLBlockedApp.is_enabled.is_(True),
+                    (SLBlockedApp.device_id == device.id) | (SLBlockedApp.device_id.is_(None)),
+                )
+            )
+        ).scalars().all()
+    except Exception:
+        return []
+    seen: list[str] = []
+    for row in rows or []:
+        value = (row.executable_path or "").strip() or (row.name or "").strip()
+        if value and value not in seen:
+            seen.append(value)
+    return seen
+
+
+async def _blocked_domains(db: AsyncSession, device: SLDevice) -> List[str]:
+    """Enabled admin-managed domain denylist entries for this device (global + device)."""
+    try:
+        rows = (
+            await db.execute(
+                select(SLBlockedDomain).where(
+                    SLBlockedDomain.is_enabled.is_(True),
+                    (SLBlockedDomain.device_id == device.id) | (SLBlockedDomain.device_id.is_(None)),
+                )
+            )
+        ).scalars().all()
+    except Exception:
+        return []
+    seen: list[str] = []
+    for row in rows or []:
+        domain = (row.domain or "").strip().lower()
+        if domain and domain not in seen:
+            seen.append(domain)
+    return seen
+
+
 async def _approved_apps(db: AsyncSession, device: SLDevice) -> List[str]:
     """Enabled admin-approved desktop apps for this device (global + device)."""
     try:
@@ -338,6 +382,11 @@ def _device_json(device: SLDevice, user: SLUser | None = None, allowed_count: in
         "pending_open_url_id": device.pending_open_url_id,
         "pending_power_command": getattr(device, "pending_power_command", None),
         "pending_power_command_id": getattr(device, "pending_power_command_id", None),
+        "timer_mode": getattr(device, "timer_mode", "none") or "none",
+        "timer_minutes": int(getattr(device, "timer_minutes", 0) or 0),
+        "last_timer_elapsed_seconds": int(getattr(device, "last_timer_elapsed_seconds", 0) or 0),
+        "last_timer_remaining_seconds": int(getattr(device, "last_timer_remaining_seconds", 0) or 0),
+        "last_timer_phase": getattr(device, "last_timer_phase", "idle") or "idle",
         "last_seen_at": _iso(device.last_seen_at),
         "last_ip": device.last_ip,
         "local_unlock_at": _iso(device.local_unlock_at),
@@ -366,7 +415,11 @@ async def _snapshot_envelope(db: AsyncSession, device: SLDevice) -> dict:
     sites = await _allowed_sites(db, device)
     subscription = await _subscription_info(db, device)
     apps = await _approved_apps(db, device)
-    return sign_state_snapshot(device, sites, subscription, apps)
+    blocked_apps = await _blocked_apps(db, device)
+    blocked_domains = await _blocked_domains(db, device)
+    return sign_state_snapshot(
+        device, sites, subscription, apps, blocked_apps, blocked_domains
+    )
 
 
 async def _device_response(db: AsyncSession, device: SLDevice) -> dict:
@@ -488,6 +541,11 @@ class HeartbeatRequest(BaseModel):
     last_power_command_id: str | None = None
     local_unlock_at: str | None = None
     tamper_events: list[dict] = Field(default_factory=list)
+    # Guard-owned study timer report (monotonic, survives reboot).
+    timer_mode: str | None = None
+    timer_elapsed_seconds: int | None = None
+    timer_remaining_seconds: int | None = None
+    timer_phase: str | None = None
 
 
 class TamperEvent(BaseModel):
@@ -561,6 +619,35 @@ class ApprovedAppUpdate(BaseModel):
     name: str | None = None
     executable_path: str | None = None
     is_enabled: bool | None = None
+
+
+class TimerRequest(BaseModel):
+    mode: str = Field(default="none", pattern="^(none|countdown|elapsed)$")
+    minutes: int = Field(default=0, ge=0, le=1440)
+
+
+class BlockedAppRequest(BaseModel):
+    name: str = Field(default="", max_length=160)
+    executable_path: str = Field(min_length=1, max_length=500)
+    device_id: str | None = None
+    is_enabled: bool = True
+
+
+class BlockedAppUpdate(BaseModel):
+    name: str | None = None
+    executable_path: str | None = None
+    is_enabled: bool | None = None
+
+
+class BlockedDomainRequest(BaseModel):
+    domain: str
+    device_id: str | None = None
+    is_enabled: bool = True
+
+
+class BlockedDomainUpdate(BaseModel):
+    is_enabled: bool | None = None
+    domain: str | None = None
 
 
 class PlanRequest(BaseModel):
@@ -1109,6 +1196,14 @@ async def sl_device_heartbeat(
             target_id=str(device.id),
             ip=_client_ip(request),
         )
+
+    # Guard-reported study timer progress (admin dashboard shows it live).
+    if body.timer_elapsed_seconds is not None:
+        device.last_timer_elapsed_seconds = max(0, int(body.timer_elapsed_seconds))
+    if body.timer_remaining_seconds is not None:
+        device.last_timer_remaining_seconds = max(0, int(body.timer_remaining_seconds))
+    if body.timer_phase:
+        device.last_timer_phase = body.timer_phase[:16]
 
     for event in (body.tamper_events or [])[:50]:
         if isinstance(event, dict):
@@ -2353,6 +2448,327 @@ async def admin_delete_approved_app(
     )
     await db.commit()
     return {"ok": True}
+
+
+# --------------------------------------------------- background focus engine
+
+
+def _normalise_blocked_app(value: str) -> str:
+    path = (value or "").strip().strip('"')
+    if not path or ".." in path or len(path) > 500:
+        raise HTTPException(status_code=400, detail="Enter a valid app name or executable path")
+    if "\\" in path or "/" in path:
+        if not path.lower().endswith(".exe"):
+            path += ".exe"
+        if not re.match(r"^[A-Za-z]:\\[^<>:\"|?*\r\n]+$", path.replace("/", "\\")):
+            raise HTTPException(status_code=400, detail="Use a full Windows path like C:\\Program Files\\App\\app.exe")
+        return path.replace("/", "\\")
+    if not path.lower().endswith(".exe"):
+        path += ".exe"
+    if not re.match(r"^[A-Za-z0-9 ._-]+\.exe$", path):
+        raise HTTPException(status_code=400, detail="Enter an app name like TikTok.exe or a full path")
+    return path
+
+
+def _blocked_app_json(row: SLBlockedApp) -> dict:
+    return {
+        "id": str(row.id),
+        "name": row.name,
+        "executable_path": row.executable_path,
+        "device_id": str(row.device_id) if row.device_id else None,
+        "is_enabled": bool(row.is_enabled),
+        "created_at": _iso(row.created_at),
+    }
+
+
+@router.get("/sl/admin/blocked-apps")
+async def admin_list_blocked_apps(
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        rows = (
+            await db.execute(select(SLBlockedApp).order_by(SLBlockedApp.created_at.desc()))
+        ).scalars().all()
+    except Exception:
+        rows = []
+    return {"apps": [_blocked_app_json(r) for r in rows]}
+
+
+@router.post("/sl/admin/blocked-apps", status_code=201)
+async def admin_add_blocked_app(
+    body: BlockedAppRequest,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    path = _normalise_blocked_app(body.executable_path)
+    name = (body.name or "").strip() or path
+    device: SLDevice | None = None
+    if body.device_id:
+        device = await _admin_device(db, body.device_id)
+    existing = (
+        await db.execute(
+            select(SLBlockedApp).where(
+                SLBlockedApp.executable_path == path,
+                SLBlockedApp.device_id == (device.id if device else None),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.name = name
+        existing.is_enabled = bool(body.is_enabled)
+        row = existing
+    else:
+        row = SLBlockedApp(
+            name=name,
+            executable_path=path,
+            device_id=device.id if device else None,
+            is_enabled=bool(body.is_enabled),
+            created_by=str(admin.email),
+        )
+        db.add(row)
+        await db.flush()
+    await _bump_app_scope(db, row.device_id)
+    _audit(
+        db,
+        "blocked_app.saved",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_app",
+        target_id=str(row.id),
+        detail={"path": path, "device_id": str(device.id) if device else None},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return _blocked_app_json(row)
+
+
+@router.patch("/sl/admin/blocked-apps/{app_id}")
+async def admin_update_blocked_app(
+    app_id: str,
+    body: BlockedAppUpdate,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    row = (
+        await db.execute(select(SLBlockedApp).where(SLBlockedApp.id == _uuid(app_id, "Blocked app")))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Blocked app not found")
+    if body.name is not None:
+        row.name = body.name.strip() or row.name
+    if body.executable_path is not None:
+        row.executable_path = _normalise_blocked_app(body.executable_path)
+    if body.is_enabled is not None:
+        row.is_enabled = bool(body.is_enabled)
+    await _bump_app_scope(db, row.device_id)
+    _audit(
+        db,
+        "blocked_app.updated",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_app",
+        target_id=str(row.id),
+        detail={"path": row.executable_path, "is_enabled": bool(row.is_enabled)},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return _blocked_app_json(row)
+
+
+@router.delete("/sl/admin/blocked-apps/{app_id}")
+async def admin_delete_blocked_app(
+    app_id: str,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    row = (
+        await db.execute(select(SLBlockedApp).where(SLBlockedApp.id == _uuid(app_id, "Blocked app")))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Blocked app not found")
+    path, device_id = row.executable_path, row.device_id
+    await db.delete(row)
+    await _bump_app_scope(db, device_id)
+    _audit(
+        db,
+        "blocked_app.deleted",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_app",
+        target_id=str(app_id),
+        detail={"path": path},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return {"ok": True}
+
+
+def _blocked_domain_json(row: SLBlockedDomain) -> dict:
+    return {
+        "id": str(row.id),
+        "domain": row.domain,
+        "device_id": str(row.device_id) if row.device_id else None,
+        "is_enabled": bool(row.is_enabled),
+        "created_at": _iso(row.created_at),
+    }
+
+
+@router.get("/sl/admin/blocked-domains")
+async def admin_list_blocked_domains(
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        rows = (
+            await db.execute(select(SLBlockedDomain).order_by(SLBlockedDomain.created_at.desc()))
+        ).scalars().all()
+    except Exception:
+        rows = []
+    return {"domains": [_blocked_domain_json(r) for r in rows]}
+
+
+@router.post("/sl/admin/blocked-domains", status_code=201)
+async def admin_add_blocked_domain(
+    body: BlockedDomainRequest,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    domain = _normalise_domain(body.domain)
+    device: SLDevice | None = None
+    if body.device_id:
+        device = await _admin_device(db, body.device_id)
+    existing = (
+        await db.execute(
+            select(SLBlockedDomain).where(
+                SLBlockedDomain.domain == domain,
+                SLBlockedDomain.device_id == (device.id if device else None),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.is_enabled = bool(body.is_enabled)
+        row = existing
+    else:
+        row = SLBlockedDomain(
+            domain=domain,
+            device_id=device.id if device else None,
+            is_enabled=bool(body.is_enabled),
+            created_by=str(admin.email),
+        )
+        db.add(row)
+        await db.flush()
+    await _bump_app_scope(db, row.device_id)
+    _audit(
+        db,
+        "blocked_domain.saved",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_domain",
+        target_id=str(row.id),
+        detail={"domain": domain, "device_id": str(device.id) if device else None},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return _blocked_domain_json(row)
+
+
+@router.patch("/sl/admin/blocked-domains/{domain_id}")
+async def admin_update_blocked_domain(
+    domain_id: str,
+    body: BlockedDomainUpdate,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    row = (
+        await db.execute(select(SLBlockedDomain).where(SLBlockedDomain.id == _uuid(domain_id, "Blocked domain")))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Blocked domain not found")
+    if body.domain is not None:
+        row.domain = _normalise_domain(body.domain)
+    if body.is_enabled is not None:
+        row.is_enabled = bool(body.is_enabled)
+    await _bump_app_scope(db, row.device_id)
+    _audit(
+        db,
+        "blocked_domain.updated",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_domain",
+        target_id=str(row.id),
+        detail={"domain": row.domain, "is_enabled": bool(row.is_enabled)},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return _blocked_domain_json(row)
+
+
+@router.delete("/sl/admin/blocked-domains/{domain_id}")
+async def admin_delete_blocked_domain(
+    domain_id: str,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    row = (
+        await db.execute(select(SLBlockedDomain).where(SLBlockedDomain.id == _uuid(domain_id, "Blocked domain")))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Blocked domain not found")
+    domain, device_id = row.domain, row.device_id
+    await db.delete(row)
+    await _bump_app_scope(db, device_id)
+    _audit(
+        db,
+        "blocked_domain.deleted",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="blocked_domain",
+        target_id=str(domain_id),
+        detail={"domain": domain},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/sl/admin/devices/{device_id}/timer")
+async def admin_set_device_timer(
+    device_id: str,
+    body: TimerRequest,
+    request: Request,
+    admin: SLUser = Depends(get_current_sl_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    device = await _admin_device(db, device_id)
+    mode = (body.mode or "none").lower()
+    minutes = 0 if mode == "none" else int(body.minutes or 0)
+    if mode == "countdown" and minutes < 1:
+        raise HTTPException(status_code=400, detail="Countdown timer needs at least 1 minute")
+    device.timer_mode = mode
+    device.timer_minutes = minutes
+    device.last_timer_elapsed_seconds = 0
+    device.last_timer_remaining_seconds = minutes * 60 if mode == "countdown" else 0
+    device.last_timer_phase = "idle" if mode == "none" else "running"
+    await _bump_policy(device)
+    _audit(
+        db,
+        "device.timer_set",
+        actor_type="admin",
+        actor_id=str(admin.id),
+        target_type="device",
+        target_id=str(device.id),
+        detail={"mode": mode, "minutes": minutes},
+        ip=_client_ip(request),
+    )
+    await db.commit()
+    return {"ok": True, "timer_mode": mode, "timer_minutes": minutes}
 
 
 @router.get("/sl/admin/browser-policy")

@@ -39,14 +39,15 @@ public sealed class GuardStateStore
         };
     }
 
-    public void Save()
+    public void Save(bool updateAcl = true)
     {
         State.UpdatedAt = DateTimeOffset.UtcNow.ToString("O");
         try
         {
             LocalVault.SaveEncrypted(SlConstants.VaultPath, State);
-            // The vault contains is_activated, is_monitored, allowed_domains
-            // and approved_apps. Keep it SYSTEM + Administrators only.
+            if (!updateAcl) return;
+            // The vault contains is_activated, is_monitored, timer progress,
+            // blocked apps/domains and allowed sites. Keep it SYSTEM + Administrators only.
             WindowsPolicies.RunHidden("icacls.exe",
                 $"\"{SlConstants.VaultPath}\" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F", 10000);
         }

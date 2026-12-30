@@ -133,6 +133,13 @@ class SLDevice(Base):
     pending_power_command: Mapped[str | None] = mapped_column(String(16), nullable=True)
     pending_power_command_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    # Background focus engine: admin-set study timer and last guard report.
+    timer_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    timer_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_timer_elapsed_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_timer_remaining_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_timer_phase: Mapped[str] = mapped_column(String(16), nullable=False, default="idle")
+
     hardware_info: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -175,6 +182,45 @@ class SLApprovedApp(Base):
     )
     name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     executable_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SLBlockedApp(Base):
+    """Admin-managed app denylist entry for the background focus engine."""
+
+    __tablename__ = "blocked_apps"
+    __table_args__ = (
+        Index("ix_sl_blocked_apps_device", "device_id"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey(f"{SCHEMA}.devices.id", ondelete="CASCADE"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    executable_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SLBlockedDomain(Base):
+    """Admin-managed domain denylist entry (Chrome URLBlocklist + hosts)."""
+
+    __tablename__ = "blocked_domains"
+    __table_args__ = (
+        Index("ix_sl_blocked_domains_device", "device_id"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey(f"{SCHEMA}.devices.id", ondelete="CASCADE"), nullable=True
+    )
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

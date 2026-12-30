@@ -29,6 +29,7 @@ public sealed partial class MainForm
     private Label _pageTitle = null!, _pageSub = null!, _sideName = null!, _sideEmail = null!;
     private InfoPill _subPill = null!;
     private Label _monitorBadge = null!;
+    private Label _timerLabel = null!;
     private RoundedButton _openBrowserBtn = null!, _minimizeBtn = null!, _shutdownBtn = null!, _restartBtn = null!;
     private RoundedPanel _toastPanel = null!;
     private Label _bottomStatus = null!;
@@ -667,6 +668,12 @@ public sealed partial class MainForm
             ForeColor = Color.FromArgb(178, 70, 40), Font = UiTheme.F(7.8f, FontStyle.Bold),
             Padding = new Padding(9, 7, 9, 7), Margin = new Padding(10, 6, 0, 0), Visible = false,
         };
+        _timerLabel = new Label
+        {
+            Text = "", AutoSize = true, BackColor = UiTheme.Forest, ForeColor = Color.FromArgb(255, 220, 140),
+            Font = UiTheme.F(9.2f, FontStyle.Bold), Padding = new Padding(11, 8, 11, 8),
+            Margin = new Padding(10, 5, 0, 4), Visible = false,
+        };
         _openBrowserBtn = new RoundedButton
         {
             Size = new Size(150, 38), Radius = 9, BackColor = Color.White, ForeColor = UiTheme.BrandGreen,
@@ -703,6 +710,7 @@ public sealed partial class MainForm
         _topRightFlow.Controls.Add(bell);
         _topRightFlow.Controls.Add(_subPill);
         _topRightFlow.Controls.Add(_monitorBadge);
+        _topRightFlow.Controls.Add(_timerLabel);
         _topRightFlow.Controls.Add(_openBrowserBtn);
         _topRightFlow.Controls.Add(_minimizeBtn);
         _topRightFlow.Controls.Add(_shutdownBtn);
@@ -1524,11 +1532,17 @@ public sealed partial class MainForm
             _subPill.SetState("Subscription Inactive", "Open Subscription to activate", UiTheme.AmberBg, UiTheme.Amber, UiTheme.Amber);
 
         // Protection card
+        string timerText = protectedNow ? TimerText(_guardState) : "";
+        if (_timerLabel != null)
+        {
+            _timerLabel.Visible = timerText.Length > 0;
+            if (timerText.Length > 0) _timerLabel.Text = timerText;
+        }
         if (protectedNow)
         {
-            StylePill(_protPill, "✓  Protected", UiTheme.SoftGreen, UiTheme.BrandGreen);
-            _protTitle.Text = "This PC is protected and ready";
-            _protDesc.Text = "Safe Learners Guard is active and this PC is locked to your school study browser.";
+            StylePill(_protPill, "✓  Protected • Restrictions Active", UiTheme.SoftGreen, UiTheme.BrandGreen);
+            _protTitle.Text = "Protected • Restrictions Active";
+            _protDesc.Text = "Safe Learners Guard runs in the background like a VPN. You can use Windows normally. Social media, video apps/sites and video files are blocked; Office, CorelDRAW and documents work.";
             _protShield.Fill = Color.FromArgb(72, 178, 112);
             _protShield.Fill2 = Color.FromArgb(26, 130, 76);
             _protShield.Mark = Color.White;
@@ -1647,7 +1661,7 @@ public sealed partial class MainForm
         StylePill(_pcPill, friendly, protectedNow ? UiTheme.SoftGreen : (active ? UiTheme.SoftGreen : UiTheme.AmberBg),
             protectedNow ? UiTheme.BrandGreen : (active ? UiTheme.BrandGreen : UiTheme.Amber));
         _pcTileSoftware.Text = "Safe Learners v1.0.0";
-        _pcTileMode.Text = protectedNow ? "Active · Study Mode" : friendly;
+        _pcTileMode.Text = protectedNow ? "Protected • Restrictions Active" : friendly;
         _pcTilePolicy.Text = policyLabel;
         _pcTileServer.Text = online ? "Online" : "Offline";
         _pcTileTicket.Text = "Available";
@@ -1667,7 +1681,7 @@ public sealed partial class MainForm
         // Activate view
         StylePill(_actPill, friendly, protectedNow ? UiTheme.SoftGreen : UiTheme.AmberBg, protectedNow ? UiTheme.BrandGreen : UiTheme.Amber);
         if (active)
-            _activationHint.Text = "This computer is already ACTIVE and locked to the managed Chrome study browser.";
+            _activationHint.Text = "This computer is ACTIVE. Background protection is on; use Windows normally.";
         else if (awaiting)
             _activationHint.Text = "Code accepted. Waiting for your school admin to click Activate / Approve Device in the Admin Dashboard.";
         else if (deactivated)

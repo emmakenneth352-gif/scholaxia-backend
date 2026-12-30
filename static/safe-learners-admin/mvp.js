@@ -188,7 +188,8 @@
   var TITLES = {
     overview: ['Welcome Back, Admin! \uD83C\uDF93', 'Your Safe Learners control center is ready.'],
     devices: ['Devices & Activation', 'Approve devices, generate 6-digit activation codes and manage computers.'],
-    allowlist: ['Approved Study Sites', 'Only these websites open in Chrome Study Mode. Blocked sites show "Access Denied".'],
+    allowlist: ['Approved Study Sites', 'Optional allowlist hints. With the background engine users browse freely and only blocked sites and apps are denied.'],
+    blocked: ['Blocked Apps & Sites', 'Background VPN-style denylist: social media, video, gaming and bypass apps plus blocked websites.'],
     policy: ['Browser Policy', 'Chrome extension rules that block adult, social, ad and video sites and keep YouTube educational.'],
     subscriptions: ['Subscriptions & Plans', 'Plans, NGN pricing, Paystack/Flutterwave transactions and manual grants.'],
     monitoring: ['Monitoring & Tamper Feed', 'Live monitored frames, encrypted sessions and blocked-site/tamper events.'],
@@ -216,6 +217,7 @@
       if (currentView === 'overview') await renderOverview(view);
       else if (currentView === 'devices') await renderDevices(view);
       else if (currentView === 'allowlist') await renderAllowlist(view);
+      else if (currentView === 'blocked') await renderBlocked(view);
       else if (currentView === 'policy') await renderPolicy(view);
       else if (currentView === 'subscriptions') await renderSubscriptions(view);
       else if (currentView === 'monitoring') await renderMonitoring(view);
@@ -296,6 +298,12 @@
       var flags = '<span class="badge ' + (d.online ? 'green' : 'gray') + '">' + (d.online ? 'online' : 'offline') + '</span> ';
       if (d.is_monitored) flags += '<span class="badge amber">monitored</span> ';
       flags += '<br><small class="muted">' + esc(d.hostname || d.device_uid.slice(0, 10)) + ' \u00B7 seen ' + ago(d.last_seen_at) + '</small>';
+      if ((d.timer_mode || 'none') !== 'none') {
+        flags += '<br><small class="muted">\u23F1 ' + esc(d.timer_mode) + ' ' + esc(d.timer_minutes) + 'm \u00B7 ' +
+          (d.last_timer_phase === 'running'
+            ? ((d.timer_mode === 'countdown' ? 'left ' : 'elapsed ') + dur(d.timer_mode === 'countdown' ? d.last_timer_remaining_seconds : d.last_timer_elapsed_seconds))
+            : esc(d.last_timer_phase || 'idle')) + '</small>';
+      }
       var sub = badge(d.subscription_status) + '<br><small class="muted">exp ' + fmt(d.subscription_expires_at || d.trial_ends_at) + '</small>';
       var acts = '<div class="actions">';
       if (d.status !== 'ACTIVE') acts += '<button class="btn success small" data-action="approve" data-id="' + d.id + '">Approve / Activate</button>';
@@ -304,6 +312,7 @@
       if (d.status === 'ACTIVE') acts += '<button class="btn secondary small" data-action="power" data-command="restart" data-id="' + d.id + '">Restart</button>';
       acts += '<button class="btn secondary small" data-action="monitor" data-id="' + d.id + '" data-active="' + (!d.is_monitored) + '">' + (d.is_monitored ? 'Stop Monitoring' : 'Start Monitoring') + '</button>';
       acts += '<button class="btn secondary small" data-action="open-url" data-id="' + d.id + '">Open URL</button>';
+      acts += '<button class="btn secondary small" data-action="timer" data-id="' + d.id + '" data-mode="' + esc(d.timer_mode || 'none') + '" data-minutes="' + esc(d.timer_minutes || 0) + '">Study Timer</button>';
       acts += '<button class="btn secondary small" data-action="ticket" data-id="' + d.id + '">Offline Unlock Ticket</button>';
       acts += '<button class="btn secondary small" data-action="grant" data-id="' + d.id + '">Grant Days</button>';
       acts += '</div>';
@@ -441,6 +450,85 @@
       try {
         await api('POST', '/sl/admin/approved-apps', { name: String(fd.get('name') || ''), executable_path: String(fd.get('executable_path') || ''), device_id: fd.get('device_id') || null, is_enabled: true });
         toast('Approved app pushed to the guard.');
+        renderView(true);
+      } catch (err) { toast(err.message, true); }
+    };
+  }
+
+  // --------------------------------------------------- blocked apps & sites
+  async function renderBlocked(view) {
+    var appsRes = await api('GET', '/sl/admin/blocked-apps');
+    var domRes = await api('GET', '/sl/admin/blocked-domains');
+    var devicesRes = await api('GET', '/sl/admin/devices');
+    var devices = devicesRes.devices || [];
+    var apps = appsRes.apps || [];
+    var doms = domRes.domains || [];
+    var devMap = {}; devices.forEach(function (d) { devMap[d.id] = d; });
+    var deviceOpts = devices.map(function (d) { return '<option value="' + d.id + '">' + esc(d.hostname || d.device_uid.slice(0, 10)) + ' \u2014 ' + esc(d.status) + '</option>'; }).join('');
+    var html = '<div class="allow-banner">' +
+      '<span class="allow-banner-icon">' + iconSvg('shield') + '</span>' +
+      '<div class="allow-banner-text"><strong>Background restrictions active</strong>' +
+      '<span>Smart denylist pushed to each ACTIVE device in about 2 seconds</span></div>' +
+      '<div class="allow-banner-note"><b>Built in:</b> social media apps and sites (TikTok, Instagram, Facebook, Snapchat, X, WhatsApp, Telegram, Discord, Reddit), video and streaming (YouTube, Netflix, VLC, Windows Media Player, Movies &amp; TV, Twitch, Steam, gaming launchers), bypass tools (VPNs, other browsers, Task Manager, CMD, Regedit) and video files (.mp4, .mkv, .avi, .mov, .wmv, .flv, .webm, .m4v, .3gp, .ts). Office, CorelDRAW, PDF readers, File Explorer, Notepad and documents stay open.</div>' +
+      '</div>';
+
+    html += '<div class="card"><div class="card-head"><h3>Add blocked app (name or full path)</h3></div><div class="card-body">' +
+      '<form id="blockedAppForm" class="form-row">' +
+      '<div class="field"><label>App name</label><input name="name" placeholder="Discord" style="width:170px" /></div>' +
+      '<div class="field"><label>Executable name or full path</label><input name="executable_path" required placeholder="Discord.exe or C:\\Users\\...\\App.exe" style="width:340px" /></div>' +
+      '<div class="field"><label>Applies to</label><select name="device_id"><option value="">All devices (global)</option>' + deviceOpts + '</select></div>' +
+      '<button type="submit" class="btn primary">Block App</button></form>' +
+      '<p class="muted" style="font-size:12px;margin-top:9px">A name blocks every app with that file name. A full path blocks only that executable. Changes apply on the next heartbeat (about 2 seconds).</p>' +
+      '</div></div>';
+
+    html += '<div class="card"><div class="card-head"><h3>Admin-blocked apps</h3><span class="muted">' + apps.length + ' app(s)</span></div><div class="card-body flush table-wrap">' +
+      '<table><thead><tr><th>App</th><th>Executable</th><th>Scope</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
+    if (!apps.length) html += '<tr><td colspan="5" class="muted">No extra blocked apps yet. The built-in denylist is always active while a device is ACTIVE.</td></tr>';
+    apps.forEach(function (row) {
+      var scope = row.device_id ? ('Device: ' + esc((devMap[row.device_id] && (devMap[row.device_id].hostname || devMap[row.device_id].device_uid.slice(0, 10))) || row.device_id)) : 'Global (all devices)';
+      html += '<tr><td><strong>' + esc(row.name || row.executable_path) + '</strong></td><td><code>' + esc(row.executable_path) + '</code></td><td>' + scope + '</td><td>' + badge(row.is_enabled ? 'ACTIVE' : 'REVOKED') + '</td>' +
+        '<td><div class="actions"><button class="btn secondary small" data-action="toggle-blocked-app" data-id="' + row.id + '" data-enabled="' + (!row.is_enabled) + '">' + (row.is_enabled ? 'Disable' : 'Enable') + '</button>' +
+        '<button class="btn danger small" data-action="delete-blocked-app" data-id="' + row.id + '">Delete</button></div></td></tr>';
+    });
+    html += '</tbody></table></div></div>';
+
+    html += '<div class="card"><div class="card-head"><h3>Add blocked website</h3></div><div class="card-body">' +
+      '<form id="blockedDomainForm" class="form-row">' +
+      '<div class="field"><label>Domain or URL</label><input name="domain" required placeholder="example.com" style="width:260px" /></div>' +
+      '<div class="field"><label>Applies to</label><select name="device_id"><option value="">All devices (global)</option>' + deviceOpts + '</select></div>' +
+      '<button type="submit" class="btn primary">Block Site</button></form>' +
+      '<p class="muted" style="font-size:12px;margin-top:9px">Blocked domains go into Chrome <code>URLBlocklist</code> and the Windows hosts fallback so other browsers and apps cannot open them either. Everything else stays open for research.</p>' +
+      '</div></div>';
+
+    html += '<div class="card"><div class="card-head"><h3>Admin-blocked websites</h3><span class="muted">' + doms.length + ' site(s)</span></div><div class="card-body flush table-wrap">' +
+      '<table><thead><tr><th>Domain</th><th>Scope</th><th>Status</th><th>Added</th><th>Actions</th></tr></thead><tbody>';
+    if (!doms.length) html += '<tr><td colspan="5" class="muted">No extra blocked websites yet. Built-in video, social and adult domains are always blocked while ACTIVE.</td></tr>';
+    doms.forEach(function (row) {
+      var scope = row.device_id ? ('Device: ' + esc((devMap[row.device_id] && (devMap[row.device_id].hostname || devMap[row.device_id].device_uid.slice(0, 10))) || row.device_id)) : 'Global (all devices)';
+      html += '<tr><td><strong>' + esc(row.domain) + '</strong></td><td>' + scope + '</td><td>' + badge(row.is_enabled ? 'ACTIVE' : 'REVOKED') + '</td><td>' + fmt(row.created_at) + '</td>' +
+        '<td><div class="actions"><button class="btn secondary small" data-action="toggle-blocked-domain" data-id="' + row.id + '" data-enabled="' + (!row.is_enabled) + '">' + (row.is_enabled ? 'Disable' : 'Enable') + '</button>' +
+        '<button class="btn danger small" data-action="delete-blocked-domain" data-id="' + row.id + '">Delete</button></div></td></tr>';
+    });
+    html += '</tbody></table></div></div>';
+    view.innerHTML = html;
+
+    var baf = $('blockedAppForm');
+    if (baf) baf.onsubmit = async function (e) {
+      e.preventDefault();
+      var fd = new FormData(baf);
+      try {
+        await api('POST', '/sl/admin/blocked-apps', { name: String(fd.get('name') || ''), executable_path: String(fd.get('executable_path') || ''), device_id: fd.get('device_id') || null, is_enabled: true });
+        toast('Blocked app pushed to the guard.');
+        renderView(true);
+      } catch (err) { toast(err.message, true); }
+    };
+    var bdf = $('blockedDomainForm');
+    if (bdf) bdf.onsubmit = async function (e) {
+      e.preventDefault();
+      var fd = new FormData(bdf);
+      try {
+        await api('POST', '/sl/admin/blocked-domains', { domain: String(fd.get('domain') || ''), device_id: fd.get('device_id') || null, is_enabled: true });
+        toast('Blocked website pushed to Chrome and hosts.');
         renderView(true);
       } catch (err) { toast(err.message, true); }
     };
@@ -838,10 +926,32 @@
         await api('POST', '/sl/admin/devices/' + id + '/monitor', { active: active });
         toast(active ? 'Active Monitoring ON. Frames stream live and are archived for replay.' : 'Active Monitoring OFF. Session ended and archived.');
       } else if (action === 'open-url') {
-        var url = prompt('Study URL to force-open in managed Chrome (https://\u2026):', 'https://');
+        var url = prompt('URL to force-open in Chrome (https://\u2026):', 'https://');
         if (!url) return;
         await api('POST', '/sl/admin/devices/' + id + '/open-url', { url: url });
         toast('Open-URL command queued for the device.');
+      } else if (action === 'timer') {
+        var curMode = btn.getAttribute('data-mode') || 'none';
+        var curMinutes = btn.getAttribute('data-minutes') || '0';
+        openModal('Study Timer', '<form id="timerForm" class="form-row">' +
+          '<div class="field"><label>Timer mode</label><select name="mode">' +
+          '<option value="none"' + (curMode === 'none' ? ' selected' : '') + '>Off</option>' +
+          '<option value="countdown"' + (curMode === 'countdown' ? ' selected' : '') + '>Countdown (ends session at 0)</option>' +
+          '<option value="elapsed"' + (curMode === 'elapsed' ? ' selected' : '') + '>Elapsed study time</option>' +
+          '</select></div>' +
+          '<div class="field"><label>Minutes (1-1440)</label><input name="minutes" type="number" min="1" max="1440" value="' + (parseInt(curMinutes, 10) > 0 ? esc(curMinutes) : '30') + '" style="width:130px" /></div>' +
+          '<button type="submit" class="btn primary">Save Timer</button></form>' +
+          '<p class="muted" style="font-size:12px;margin-top:10px">The guard service owns the timer. It keeps running across reboots and Windows clock changes. A countdown ends the session and removes all restrictions at 0.</p>');
+        var tf = $('timerForm');
+        if (tf) tf.onsubmit = async function (ev) {
+          ev.preventDefault();
+          var fd = new FormData(tf);
+          try {
+            await api('POST', '/sl/admin/devices/' + id + '/timer', { mode: String(fd.get('mode') || 'none'), minutes: parseInt(fd.get('minutes') || '0', 10) || 0 });
+            closeModal(); toast('Study timer pushed to the guard.'); renderView(true);
+          } catch (err) { toast(err.message, true); }
+        };
+        return;
       } else if (action === 'ticket') {
         var minsStr = prompt('Offline Unlock Ticket expiry in minutes (1-1440):', '30');
         if (!minsStr) return;
@@ -883,6 +993,20 @@
         if (!confirm('Remove this app from the approved list?')) return;
         await api('DELETE', '/sl/admin/approved-apps/' + id);
         toast('Approved app removed.');
+      } else if (action === 'toggle-blocked-app') {
+        await api('PATCH', '/sl/admin/blocked-apps/' + id, { is_enabled: btn.getAttribute('data-enabled') === 'true' });
+        toast('Blocked apps updated.');
+      } else if (action === 'delete-blocked-app') {
+        if (!confirm('Remove this app from the blocked list?')) return;
+        await api('DELETE', '/sl/admin/blocked-apps/' + id);
+        toast('Blocked app removed.');
+      } else if (action === 'toggle-blocked-domain') {
+        await api('PATCH', '/sl/admin/blocked-domains/' + id, { is_enabled: btn.getAttribute('data-enabled') === 'true' });
+        toast('Blocked websites updated.');
+      } else if (action === 'delete-blocked-domain') {
+        if (!confirm('Remove this website from the blocked list?')) return;
+        await api('DELETE', '/sl/admin/blocked-domains/' + id);
+        toast('Blocked website removed.');
       } else if (action === 'toggle-plan') {
         await api('PUT', '/sl/admin/plans/' + id, { is_active: btn.getAttribute('data-active') === 'true' });
         toast('Plan updated.');

@@ -113,6 +113,8 @@ def sign_state_snapshot(
     allowed_sites: list[str],
     subscription: dict,
     approved_apps: list[str] | None = None,
+    blocked_apps: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
 ) -> dict:
     """Signed device state. The guard locks ONLY for a verified ACTIVE snapshot."""
     now = datetime.now(timezone.utc)
@@ -130,9 +132,15 @@ def sign_state_snapshot(
         "is_monitored": bool(device.is_monitored) and (status == "ACTIVE" or preview_mode),
         "preview_mode": preview_mode,
         "allowed_sites": list(allowed_sites or []),
-        # Admin-approved desktop apps (executable names or full paths). The
-        # guard's default-deny process policy and AppLocker allow only these.
+        # Admin-approved desktop apps stay in the snapshot for compatibility.
+        # The background engine is a denylist: productive apps run normally.
         "approved_apps": list(approved_apps or []),
+        # Admin-managed denylist additions (social/video/bypass apps and domains).
+        "blocked_apps": list(blocked_apps or []),
+        "blocked_domains": list(blocked_domains or []),
+        # Guard-owned monotonic study timer: none | countdown | elapsed.
+        "timer_mode": str(getattr(device, "timer_mode", "none") or "none"),
+        "timer_minutes": int(getattr(device, "timer_minutes", 0) or 0),
         "study_home_url": STUDY_HOME_URL,
         "policy_version": int(device.policy_version or 0),
         "subscription": subscription,

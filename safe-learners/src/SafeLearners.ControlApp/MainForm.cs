@@ -60,6 +60,9 @@ public sealed partial class MainForm : Form
     private readonly System.Windows.Forms.Timer _monitorTimer = new() { Interval = 2000 };
     private readonly System.Windows.Forms.Timer _paymentTimer = new() { Interval = 5000 };
     private int _monitorBusy;
+    private NotifyIcon? _tray;
+    private long _blockedMediaOffset;
+    private bool _trayHintShown;
 
     public MainForm(bool openBuyOnLogin)
     {
@@ -93,6 +96,7 @@ public sealed partial class MainForm : Form
 
         BuildAuthView();
         BuildMainShell();
+        BuildTrayIcon();
 
         _heartbeatTimer.Tick += async (_, _) => await HeartbeatTickAsync();
         _guardWatchTimer.Tick += async (_, _) => await PollGuardStateAsync();
@@ -110,6 +114,84 @@ public sealed partial class MainForm : Form
             LayoutToast();
         };
         FormClosing += OnFormClosing;
+    }
+
+    // ------------------------------------------------------------- tray icon
+
+    private void BuildTrayIcon()
+    {
+        try
+        {
+            _tray = new NotifyIcon
+            {
+                Icon = SystemIcons.Shield,
+                Visible = true,
+                Text = "Safe Learners",
+            };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open Safe Learners", null, (_, _) => RestoreFromTray());
+            menu.Items.Add("Buy Plan", null, (_, _) => { RestoreFromTray(); ShowView("subscription"); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Hide to tray", null, (_, _) => HideToTray());
+            _tray.ContextMenuStrip = menu;
+            _tray.DoubleClick += (_, _) => RestoreFromTray();
+        }
+        catch { }
+    }
+
+    private void HideToTray()
+    {
+        try
+        {
+            Hide();
+            ShowInTaskbar = false;
+            if (_tray != null) _tray.Visible = true;
+        }
+        catch { }
+    }
+
+    private void RestoreFromTray()
+    {
+        try
+        {
+            ShowInTaskbar = true;
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+        catch { }
+    }
+
+    private void UpdateTrayState()
+    {
+        if (_tray == null) return;
+        try
+        {
+            var locked = _guardState?.IsLocked == true;
+            var timer = locked ? TimerText(_guardState) : "";
+            var text = locked
+                ? "Safe Learners - Protected, Restrictions Active" + (timer.Length > 0 ? " | " + timer : "")
+                : "Safe Learners";
+            _tray.Text = text.Length > 63 ? text[..63] : text;
+            if (locked) _tray.ShowBalloonTip(1500, "Safe Learners", "Protected • Restrictions Active", ToolTipIcon.Info);
+        }
+        catch { }
+    }
+
+    private static string FormatClock(long seconds)
+    {
+        if (seconds < 0) seconds = 0;
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1 ? $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}" : $"{ts.Minutes:00}:{ts.Seconds:00}";
+    }
+
+    private static string TimerText(GuardState? s)
+    {
+        if (s == null) return "";
+        var mode = (s.TimerMode ?? "none").ToLowerInvariant();
+        if (mode == "countdown") return "Time left " + FormatClock(s.TimerRemainingSeconds);
+        if (mode == "elapsed") return "Study time " + FormatClock(s.TimerElapsedSeconds);
+        return "";
     }
 
     // ------------------------------------------------------------- startup
@@ -577,9 +659,9 @@ public sealed partial class MainForm : Form
         if (!monitored && _monitorTimer.Enabled) _monitorTimer.Stop();
 
         if (locked && !wasLocked)
-            SetBottomStatus("Study mode ACTIVE. Flexible desktop on. Press Ctrl+Shift+Alt+U for Admin Offline Unlock.", Color.FromArgb(255, 196, 170));
+            SetBottomStatus("Protected • Restrictions Active. Runs in the background; work normally. Press Ctrl+Shift+Alt+U for Admin Offline Unlock.", Color.FromArgb(255, 196, 170));
         if (!locked && wasLocked)
-            SetBottomStatus("Computer unlocked. Chrome policies removed; normal desktop restored.", UiTheme.Mint);
+            SetBottomStatus("Computer unlocked. Chrome policies, hosts block and app blocks removed; normal Windows restored.", UiTheme.Mint);
 
         RefreshAllUi();
     }
@@ -592,8 +674,35 @@ public sealed partial class MainForm : Form
         if (response != null && response.Ok && response.State != null)
         {
             _guardState = response.State;
+            UpdateTrayState();
             if (_loggedIn) UpdateLockUi();
         }
+    }
+
+    /// <summary>Collects new video-lock attempts so the admin dashboard sees them.</summary>
+    private List<object> CollectBlockedMediaEvents()
+    {
+        var events = new List<object>();
+        try
+        {
+            var path = SlConstants.BlockedMediaLogPath;
+            if (!File.Exists(path)) return events;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length < _blockedMediaOffset) _blockedMediaOffset = 0;
+            if (fs.Length == _blockedMediaOffset) return events;
+            fs.Seek(_blockedMediaOffset, SeekOrigin.Begin);
+            using var reader = new StreamReader(fs);
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (line.Trim().Length == 0) continue;
+                events.Add(new { kind = "video_locked", detail = line.Trim() });
+                if (events.Count >= 20) break;
+            }
+            _blockedMediaOffset = fs.Position;
+        }
+        catch { }
+        return events;
     }
 
     private async Task HeartbeatTickAsync()
@@ -618,15 +727,24 @@ public sealed partial class MainForm : Form
             }
             var ackId = string.IsNullOrEmpty(_pendingAckOpenUrlId) ? null : _pendingAckOpenUrlId;
             var powerAckId = string.IsNullOrEmpty(_pendingAckPowerCommandId) ? null : _pendingAckPowerCommandId;
-            var resp = await _api.HeartbeatAsync(_hw, ackId, localUnlock, null, powerAckId);
+            var tamperEvents = CollectBlockedMediaEvents();
+            var gs = _guardState;
+            var timerMode = gs?.IsLocked == true ? gs.TimerMode : null;
+            var resp = await _api.HeartbeatAsync(_hw, ackId, localUnlock,
+                tamperEvents.Count > 0 ? tamperEvents : null, powerAckId,
+                timerMode,
+                gs?.IsLocked == true ? gs.TimerElapsedSeconds : null,
+                gs?.IsLocked == true ? gs.TimerRemainingSeconds : null,
+                gs?.IsLocked == true ? gs.TimerPhase : null);
             _pendingAckOpenUrlId = "";
             _pendingAckPowerCommandId = "";
             await ApplyDeviceResponseAsync(resp, fromHeartbeat: true);
             if (_locked)
             {
-                var sites = _guardState?.AllowedSites?.Count ?? 0;
+                var timer = TimerText(_guardState);
                 SetBottomStatus(
-                    $"Study Mode ACTIVE  |  Allowed sites: {sites}  |  Subscription: {_guardState?.SubscriptionStatus}  |  Synced {DateTime.Now:HH:mm:ss}",
+                    $"Protected • Restrictions Active" + (timer.Length > 0 ? $"  |  {timer}" : "") +
+                    $"  |  Subscription: {_guardState?.SubscriptionStatus}  |  Synced {DateTime.Now:HH:mm:ss}",
                     Color.FromArgb(205, 233, 218));
             }
         }
@@ -1048,14 +1166,22 @@ public sealed partial class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (_locked && !_allowClose)
+        // VPN-style companion: closing the window while ACTIVE keeps Safe Learners
+        // running quietly in the notification area (tray). The guard still protects PC.
+        if (_locked && !_allowClose && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            SetBottomStatus("Window close is disabled while this computer is ACTIVE. Use Ctrl+Shift+Alt+U for Admin Offline Unlock.", Color.FromArgb(255, 196, 170));
+            HideToTray();
+            if (!_trayHintShown && _tray != null && e.CloseReason == CloseReason.UserClosing)
+            {
+                _trayHintShown = true;
+                try { _tray.ShowBalloonTip(2000, "Safe Learners", "Still running in the background. Double-click the tray icon to open.", ToolTipIcon.Info); } catch { }
+            }
             return;
         }
         SetHotkey(false);
         try { _heartbeatTimer.Stop(); _guardWatchTimer.Stop(); _monitorTimer.Stop(); _paymentTimer.Stop(); } catch { }
+        try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
     }
 
     protected override void Dispose(bool disposing)

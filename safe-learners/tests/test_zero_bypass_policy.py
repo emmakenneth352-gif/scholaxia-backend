@@ -80,9 +80,12 @@ def main():
 
     constants = open(CONSTANTS, encoding="utf-8").read()
     planner = open(PLANNER, encoding="utf-8").read()
-    check("Chrome allowlist always includes internal app schemes",
+    check("background engine replaces the [*] allowlist wall with a smart denylist",
           all(p in constants for p in ["about:*", "data:*", "blob:*", "app://*"]) and
-          "InternalAllowPatterns" in planner)
+          "DefaultBlockedDomains" in planner and "ForceYouTubeRestrict" in planner and
+          "DnsOverHttpsMode" in planner and '"URLBlocklist", "1", RegistryValueKind.String, "*"' not in planner)
+    check("planner writes hosts fallback for blocked domains",
+          "WriteHostsBlock" in open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Core", "WindowsPolicies.cs"), encoding="utf-8").read())
     check("emergency restore is allowed while ACTIVE",
           "safelearners_emergencyrestore" in planner)
     check("managed Chrome check parses --user-data-dir instead of substring match",
@@ -109,8 +112,23 @@ def main():
           "RequestPower" in control_form)
     check("study bar has Shut Down, Restart and Browser buttons",
           "Shut Down" in session_agent and "Restart" in session_agent and "Browser" in session_agent)
-    check("desktop app shows Blocked by Study Policy for video files",
-          "Blocked by Study Policy" in open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.ControlApp", "Program.cs"), encoding="utf-8").read())
+    check("desktop app shows Video Locked by Safe Learners Policy for video files",
+          "Video Locked by Safe Learners Policy" in open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.ControlApp", "Program.cs"), encoding="utf-8").read() and
+          ".ts" in constants)
+    check("admin dashboard manages blocked apps, blocked sites and study timer",
+          "/sl/admin/blocked-apps" in js and "/sl/admin/blocked-domains" in js and
+          "/timer" in js and "Blocked Apps &amp; Sites" in html)
+    check("guard runs a guard-owned study timer in the DPAPI vault",
+          "TimerElapsedSeconds" in open(os.path.join(ROOT, "safe-learners", "src", "SafeLearners.Core", "Models.cs"), encoding="utf-8").read() and
+          "AdvanceTimer" in guard_engine and "STUDY TIMER COMPLETE" in guard_engine)
+    check("companion app shows protection status and timer with tray icon",
+          "Protected • Restrictions Active" in control_ui and "TimerText" in control_form and
+          "NotifyIcon" in control_form and "HideToTray" in control_form)
+    migration_focus = open(os.path.join(ROOT, "safe-learners", "backend", "migrations", "004_sl_focus_engine.sql"), encoding="utf-8").read()
+    check("migration 004 adds blocked apps/domains and timer columns",
+          "CREATE TABLE IF NOT EXISTS safe_learners.blocked_apps" in migration_focus and
+          "CREATE TABLE IF NOT EXISTS safe_learners.blocked_domains" in migration_focus and
+          "timer_mode" in migration_focus and "last_timer_elapsed_seconds" in migration_focus)
     check("admin dashboard offers power commands and suite presets",
           "/command" in js and "data-action=\"power\"" in js and "appPreset" in js and "CorelDRAW" in js and "Microsoft Word" in js)
     migration_power = open(MIGRATION_POWER, encoding="utf-8").read()

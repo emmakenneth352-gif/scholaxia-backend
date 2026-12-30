@@ -21,6 +21,7 @@ public sealed class GuardEngine : IDisposable
     private bool _lockdownApplied;
     private string _appliedFingerprint = "";
     private string _appliedApprovedSignature = "";
+    private string _appliedBlockedSignature = "";
     private DateTimeOffset _paymentUntil = DateTimeOffset.MinValue;
     private List<string> _paymentDomains = new();
     private string _lastOpenedUrlId = "";
@@ -31,6 +32,7 @@ public sealed class GuardEngine : IDisposable
     private DateTimeOffset _lastWatchdogLog = DateTimeOffset.MinValue;
     private DateTimeOffset _lastChromeLaunchAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAppLaunchAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastTimerPersist = DateTimeOffset.MinValue;
     private string _lastLaunchUrl = "";
     private bool _chromeMissingLogged;
     private int _pinFailures;
@@ -80,9 +82,9 @@ public sealed class GuardEngine : IDisposable
         lock (_gate)
         {
             if (!_store.State.IsLocked) return;
-            // Immediate default-deny kill for every newly started process.
-            // Managed/unmanaged Chrome is handled by the 250ms full watchdog.
-            WindowsPolicies.KillBlockedProcessesFast(_store.State.ApprovedApps);
+            // Immediate kill for any newly started denylisted process
+            // (social, video, gaming, bypass tools, admin-blocked apps).
+            WindowsPolicies.KillBlockedProcessesFast(_store.State.ApprovedApps, _store.State.BlockedApps);
         }
     }
 
@@ -140,6 +142,15 @@ public sealed class GuardEngine : IDisposable
             DeviceId = s.DeviceId, DeviceUid = s.DeviceUid,
             AllowedSites = new List<string>(s.AllowedSites),
             ApprovedApps = new List<string>(s.ApprovedApps),
+            BlockedApps = new List<string>(s.BlockedApps),
+            BlockedDomains = new List<string>(s.BlockedDomains),
+            TimerMode = s.TimerMode,
+            TimerTargetSeconds = s.TimerTargetSeconds,
+            TimerElapsedSeconds = s.TimerElapsedSeconds,
+            TimerRemainingSeconds = s.TimerRemainingSeconds,
+            TimerStartedUtc = s.TimerStartedUtc,
+            TimerLastTickUtc = s.TimerLastTickUtc,
+            TimerPhase = s.TimerPhase,
             PolicyVersion = s.PolicyVersion, SubscriptionStatus = s.SubscriptionStatus,
             SubscriptionPlan = s.SubscriptionPlan, SubscriptionExpiresAt = s.SubscriptionExpiresAt,
             StudyHomeUrl = s.StudyHomeUrl, SnapshotToken = s.SnapshotToken, IssuedAt = s.IssuedAt,
@@ -180,6 +191,7 @@ public sealed class GuardEngine : IDisposable
             if (string.Equals(snap.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) && !snap.IsActivated)
                 return new PipeResponse { Ok = false, Error = "Inconsistent ACTIVE snapshot" };
 
+            var wasActive = state.IsLocked;
             state.Status = (snap.Status ?? "DEACTIVATED").ToUpperInvariant();
             state.IsActivated = snap.IsActivated && state.Status == "ACTIVE";
             state.IsMonitored = snap.IsMonitored && state.Status == "ACTIVE";
@@ -187,7 +199,10 @@ public sealed class GuardEngine : IDisposable
             state.DeviceUid = snap.DeviceUid;
             state.AllowedSites = snap.AllowedSites ?? new List<string>();
             state.ApprovedApps = snap.ApprovedApps ?? new List<string>();
+            state.BlockedApps = snap.BlockedApps ?? new List<string>();
+            state.BlockedDomains = snap.BlockedDomains ?? new List<string>();
             state.PolicyVersion = snap.PolicyVersion;
+            ApplyTimerConfig(state, snap.TimerMode, snap.TimerMinutes, wasActive, now);
             state.SubscriptionStatus = snap.Subscription?.Status ?? "TRIAL";
             state.SubscriptionPlan = snap.Subscription?.Plan?.Name;
             state.SubscriptionExpiresAt = snap.Subscription?.ExpiresAt;
@@ -315,9 +330,81 @@ public sealed class GuardEngine : IDisposable
         state.IsMonitored = false;
         state.LocalUnlockAt = DateTimeOffset.UtcNow.ToString("O");
         state.UpdatedAt = DateTimeOffset.UtcNow.ToString("O");
+        StopTimer(state);
         _store.Save();
         SlLog.Write(SlConstants.GuardLogPath, $"LOCAL UNLOCK ({reason}) by {actor}; transitioned to DEACTIVATED");
-        Tick(); // immediately remove policies + restore shell/explorer
+        Tick(); // immediately remove policies + restore normal Windows defaults
+    }
+
+    // ------------------------------------------------------------ study timer
+
+    private static string NormalizeTimerMode(string? mode)
+    {
+        var m = (mode ?? "none").Trim().ToLowerInvariant();
+        return m is "countdown" or "elapsed" ? m : "none";
+    }
+
+    private static void StopTimer(GuardState state)
+    {
+        state.TimerMode = "none";
+        state.TimerTargetSeconds = 0;
+        state.TimerElapsedSeconds = 0;
+        state.TimerRemainingSeconds = 0;
+        state.TimerStartedUtc = "";
+        state.TimerLastTickUtc = "";
+        state.TimerPhase = "idle";
+    }
+
+    /// <summary>
+    /// Admin snapshot timer settings. A new activation or a changed timer
+    /// configuration starts a fresh session; otherwise the guard keeps the
+    /// accumulated monotonic progress stored in the DPAPI vault (so a reboot
+    /// or a clock change never resets or pauses the timer).
+    /// </summary>
+    private static void ApplyTimerConfig(GuardState state, string? mode, int minutes, bool wasActive, DateTimeOffset now)
+    {
+        var newMode = NormalizeTimerMode(mode);
+        var newTarget = newMode == "none" ? 0 : Math.Max(0, minutes) * 60L;
+        if (newMode == "countdown" && newTarget <= 0) newMode = "none";
+        var configChanged = state.TimerMode != newMode || state.TimerTargetSeconds != newTarget;
+        if (!wasActive || configChanged)
+        {
+            state.TimerMode = newMode;
+            state.TimerTargetSeconds = newTarget;
+            state.TimerElapsedSeconds = 0;
+            state.TimerRemainingSeconds = newMode == "countdown" ? newTarget : 0;
+            state.TimerStartedUtc = newMode == "none" ? "" : now.ToString("O");
+            state.TimerLastTickUtc = newMode == "none" ? "" : now.ToString("O");
+            state.TimerPhase = newMode == "none" ? "idle" : "running";
+        }
+        else
+        {
+            state.TimerMode = newMode;
+            state.TimerTargetSeconds = newTarget;
+        }
+    }
+
+    /// <summary>Advances the guard-owned timer. Returns true when a countdown finished.</summary>
+    private static bool AdvanceTimer(GuardState state, DateTimeOffset now)
+    {
+        if (state.TimerPhase != "running" || state.TimerMode == "none") return false;
+        if (!DateTimeOffset.TryParse(state.TimerLastTickUtc, out var last)) last = now;
+        var delta = (now - last).TotalSeconds;
+        if (delta < 0) delta = 0; // Windows clock moved backwards: never subtract time
+        if (delta > SlConstants.TimerMaxStepSeconds) delta = SlConstants.TimerMaxStepSeconds;
+        state.TimerElapsedSeconds += (long)Math.Floor(delta);
+        if (state.TimerMode == "countdown")
+            state.TimerRemainingSeconds = Math.Max(0, state.TimerTargetSeconds - state.TimerElapsedSeconds);
+        else
+            state.TimerRemainingSeconds = 0;
+        state.TimerLastTickUtc = now.ToString("O");
+        if (state.TimerMode == "countdown" && state.TimerElapsedSeconds >= state.TimerTargetSeconds)
+        {
+            state.TimerRemainingSeconds = 0;
+            state.TimerPhase = "completed";
+            return true;
+        }
+        return false;
     }
 
     // -------------------------------------------------------- enforcement loop
@@ -346,9 +433,12 @@ public sealed class GuardEngine : IDisposable
                 var activePaymentDomains = now <= _paymentUntil ? new List<string>(_paymentDomains) : new List<string>();
                 var allowed = state.AllowedSites ?? new List<string>();
                 var approved = state.ApprovedApps ?? new List<string>();
+                var blockedApps = state.BlockedApps ?? new List<string>();
+                var blockedDomains = state.BlockedDomains ?? new List<string>();
                 var approvedSignature = Signature(approved);
+                var blockedSignature = Signature(blockedApps) + "#" + Signature(blockedDomains);
                 var fingerprint = Signature(allowed) + "#" + Signature(activePaymentDomains) + "#" +
-                                  state.PolicyVersion + "#" + approvedSignature;
+                                  state.PolicyVersion + "#" + approvedSignature + "#" + blockedSignature;
 
                 // Admin remote power command (safe shutdown/restart), executed once per id.
                 if (!string.IsNullOrEmpty(state.PowerCommand) && !string.IsNullOrEmpty(state.PowerCommandId)
@@ -361,39 +451,60 @@ public sealed class GuardEngine : IDisposable
 
                 if (!_lockdownApplied)
                 {
-                    ApplyChromePolicy(allowed, activePaymentDomains);
-                    WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved);
+                    ApplyChromePolicy(allowed, activePaymentDomains, blockedDomains);
+                    WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved, true, blockedDomains);
                     _lockdownApplied = true;
                     _lastReassert = now;
                     _lastBootReassert = now;
                     _lastFullWatchdog = now;
                     _appliedFingerprint = fingerprint;
                     _appliedApprovedSignature = approvedSignature;
+                    _appliedBlockedSignature = blockedSignature;
                     _lastOpenedUrlId = "";
                     _lastChromeLaunchAt = DateTimeOffset.MinValue;
                     WriteSyncStatus();
                     SlLog.Write(SlConstants.GuardLogPath,
-                        $"LOCKDOWN ENGAGED (edition={(_hw.IsHomeEdition ? "Home" : "Pro+")}) allowed={allowed.Count} apps={approved.Count} payment={activePaymentDomains.Count}");
+                        $"BACKGROUND PROTECTION ENGAGED (edition={(_hw.IsHomeEdition ? "Home" : "Pro+")}) blocked_apps={blockedApps.Count} blocked_domains={blockedDomains.Count} timer={state.TimerMode}");
                 }
                 else if (fingerprint != _appliedFingerprint)
                 {
-                    ApplyChromePolicy(allowed, activePaymentDomains);
-                    if (approvedSignature != _appliedApprovedSignature)
+                    ApplyChromePolicy(allowed, activePaymentDomains, blockedDomains);
+                    if (blockedSignature != _appliedBlockedSignature)
                     {
-                        // Approved app list changed: rebuild AppLocker / Shell Launcher.
-                        WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved);
+                        // Denylist changed: refresh hosts fallback and video/app policy.
+                        WindowsPolicies.ApplyOsLockdown(_hw.IsHomeEdition, approved, true, blockedDomains);
+                        _appliedBlockedSignature = blockedSignature;
                         _appliedApprovedSignature = approvedSignature;
                     }
                     _appliedFingerprint = fingerprint;
                     WriteSyncStatus();
                     SlLog.Write(SlConstants.GuardLogPath,
-                        $"URLAllowlist updated live: {allowed.Count} site(s), apps={approved.Count}, payment={activePaymentDomains.Count}");
+                        $"Denylist updated live: blocked_apps={blockedApps.Count} blocked_domains={blockedDomains.Count} policy=v{state.PolicyVersion}");
                 }
                 else if (now - _lastReassert > TimeSpan.FromMilliseconds(SlConstants.PolicyReassertMs))
                 {
                     WindowsPolicies.AssertOsRegistry(_hw.IsHomeEdition, approved);
-                    ApplyChromePolicy(allowed, activePaymentDomains);
+                    ApplyChromePolicy(allowed, activePaymentDomains, blockedDomains);
                     _lastReassert = now;
+                }
+
+                // Guard-owned monotonic study timer (survives reboot and clock changes).
+                if (AdvanceTimer(state, now))
+                {
+                    state.LocalUnlockAt = now.ToString("O");
+                    state.Status = "DEACTIVATED";
+                    state.IsActivated = false;
+                    state.IsMonitored = false;
+                    _store.Save();
+                    SlLog.Write(SlConstants.GuardLogPath,
+                        "STUDY TIMER COMPLETE: countdown reached 0; session ended and restrictions rolled back");
+                    Rollback();
+                    return;
+                }
+                if (state.TimerPhase == "running" && now - _lastTimerPersist > TimeSpan.FromMilliseconds(SlConstants.TimerPersistMs))
+                {
+                    _lastTimerPersist = now;
+                    _store.Save(updateAcl: false);
                 }
 
                 if (now - _lastBootReassert > TimeSpan.FromMilliseconds(SlConstants.BootLockReassertMs))
@@ -402,14 +513,14 @@ public sealed class GuardEngine : IDisposable
                     _lastBootReassert = now;
                 }
 
-                // Fast default-deny process kill every 50ms (unapproved apps, tools, browsers).
-                WindowsPolicies.KillBlockedProcessesFast(approved);
+                // Fast denylist process kill every 50ms (social, video, gaming, bypass tools).
+                WindowsPolicies.KillBlockedProcessesFast(approved, blockedApps);
 
-                // Full watchdog: unmanaged Chrome, suspended apps, relaunch control app/browser every 250ms.
+                // Full watchdog: admin-blocked apps, copied binaries, suspended apps, relaunch control app.
                 if (now - _lastFullWatchdog >= TimeSpan.FromMilliseconds(SlConstants.WatchdogMs))
                 {
                     _lastFullWatchdog = now;
-                    EnforceProcessesFull(state, allowed, activePaymentDomains, approved, now);
+                    EnforceProcessesFull(state, allowed, activePaymentDomains, approved, blockedApps, now);
                 }
             }
             else
@@ -437,9 +548,17 @@ public sealed class GuardEngine : IDisposable
         }
         finally
         {
+            var st = _store.State;
+            if (st.TimerMode != "none" || st.TimerPhase != "idle" || st.TimerElapsedSeconds != 0)
+            {
+                StopTimer(st);
+                _store.Save(updateAcl: false);
+            }
             _lockdownApplied = false;
             _appliedFingerprint = "";
             _appliedApprovedSignature = "";
+            _appliedBlockedSignature = "";
+            _lastTimerPersist = DateTimeOffset.MinValue;
             _paymentUntil = DateTimeOffset.MinValue;
             _paymentDomains.Clear();
             _lastOpenedUrlId = "";
@@ -470,19 +589,19 @@ public sealed class GuardEngine : IDisposable
         catch { }
     }
 
-    private void EnforceProcessesFull(GuardState state, List<string> allowed, List<string> paymentDomains, List<string> approved, DateTimeOffset now)
+    private void EnforceProcessesFull(GuardState state, List<string> allowed, List<string> paymentDomains, List<string> approved, List<string> blockedApps, DateTimeOffset now)
     {
-        // Full WMI pass: kills unmanaged Chrome, every other unapproved
-        // process and any copied exe whose full path is not approved.
-        var blockedKilled = WindowsPolicies.EnforceAllProcessesWmi(approved);
+        // Full WMI pass: kills denylisted apps (by name or full path) and any
+        // process started with a locked video file. Productive apps run.
+        var blockedKilled = WindowsPolicies.EnforceAllProcessesWmi(approved, blockedApps);
         if (blockedKilled > 0 && now - _lastWatchdogLog > TimeSpan.FromSeconds(5))
         {
             _lastWatchdogLog = now;
-            SlLog.Write(SlConstants.GuardLogPath, $"Terminated {blockedKilled} blocked/unmanaged process(es)");
+            SlLog.Write(SlConstants.GuardLogPath, $"Terminated {blockedKilled} blocked process(es)");
         }
 
-        // Default-deny process kill (explorer.exe stays allowed on the flexible desktop).
-        WindowsPolicies.KillBlockedProcessesFast(approved);
+        // Fast denylist pass (explorer.exe and normal apps stay available).
+        WindowsPolicies.KillBlockedProcessesFast(approved, blockedApps);
 
         // Detect and replace suspended (frozen) protected processes.
         EnforceSuspended(approved);
@@ -527,9 +646,9 @@ public sealed class GuardEngine : IDisposable
         }
     }
 
-    private void ApplyChromePolicy(List<string> allowed, List<string> activePaymentDomains)
+    private void ApplyChromePolicy(List<string> allowed, List<string> activePaymentDomains, List<string> blockedDomains)
     {
-        WindowsPolicies.ApplyChromePolicy(allowed, activePaymentDomains);
+        WindowsPolicies.ApplyChromePolicy(allowed, activePaymentDomains, blockedDomains);
     }
 
     private void EnsureAppsAndBrowser(GuardState state, List<string> allowed, List<string> paymentDomains, List<string> approved, DateTimeOffset now)
@@ -591,9 +710,9 @@ public sealed class GuardEngine : IDisposable
             return;
         }
 
+        // Background VPN-style engine: Chrome is not forced open. The user
+        // browses normally and Chrome Enterprise policy blocks bad sites.
         var openUrlPending = !string.IsNullOrEmpty(state.OpenUrl) && state.OpenUrlId != _lastOpenedUrlId;
-        var chromeRunning = WindowsPolicies.IsChromeRunningManaged();
-
         if (openUrlPending)
         {
             var url = state.OpenUrl;
@@ -603,21 +722,7 @@ public sealed class GuardEngine : IDisposable
             _lastLaunchUrl = url;
             _lastChromeLaunchAt = now;
             _lastAppLaunchAt = now;
-            SlLog.Write(SlConstants.GuardLogPath, "Admin command: opened study URL in managed Chrome");
-            return;
-        }
-
-        if (!chromeRunning && _lastChromeLaunchAt == DateTimeOffset.MinValue)
-        {
-            // Open the study browser once at activation. If the student closes
-            // it, they can reopen it from the study bar or the app (flexible desktop).
-            var url = !string.IsNullOrEmpty(state.OpenUrl)
-                ? state.OpenUrl
-                : (allowed.Count > 0 ? "https://" + allowed[0] : SlConstants.StudyHomeUrl);
-            LaunchManagedChrome(chromePath, url);
-            _lastLaunchUrl = url;
-            _lastChromeLaunchAt = now;
-            SlLog.Write(SlConstants.GuardLogPath, "Opened managed study browser: " + url);
+            SlLog.Write(SlConstants.GuardLogPath, "Admin command: opened URL in Chrome");
         }
     }
 
@@ -640,6 +745,12 @@ public sealed class GuardEngine : IDisposable
                 policy_version = state.PolicyVersion,
                 allowed_sites = state.AllowedSites,
                 approved_apps = state.ApprovedApps,
+                blocked_apps = state.BlockedApps,
+                blocked_domains = state.BlockedDomains,
+                timer_mode = state.TimerMode,
+                timer_elapsed_seconds = state.TimerElapsedSeconds,
+                timer_remaining_seconds = state.TimerRemainingSeconds,
+                timer_phase = state.TimerPhase,
                 is_monitored = state.IsMonitored,
                 synced_at = DateTimeOffset.UtcNow.ToString("O"),
             };

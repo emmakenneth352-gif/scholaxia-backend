@@ -4,7 +4,7 @@ namespace SafeLearners.Core;
 public static class SlConstants
 {
     public const string ProductName = "Safe Learners";
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
 
     public const string InstallDir = @"C:\Program Files\Safe Learners";
     public const string ControlAppPath = @"C:\Program Files\Safe Learners\SafeLearners.exe";
@@ -34,6 +34,7 @@ public static class SlConstants
     public const string PinPath = SystemDir + @"\pin.json";
     public const string GuardLogPath = LogsDir + @"\guard.log";
     public const string ControlLogPath = LogsDir + @"\control.log";
+    public const string BlockedMediaLogPath = LogsDir + @"\blocked-media.log";
 
     public const string ChromePolicyKey = @"SOFTWARE\Policies\Google\Chrome";
     public const string ChromePolicyKeyWow = @"SOFTWARE\WOW6432Node\Policies\Google\Chrome";
@@ -62,13 +63,14 @@ public static class SlConstants
     /// <summary>File associations used while ACTIVE: documents open, videos are blocked.</summary>
     public const string BlockedVideoProgId = "SafeLearners.BlockedVideo";
     public const string BlockedFileSwitch = "--blocked-file";
+    public const string VideoLockedTitle = "Video Locked by Safe Learners Policy";
     public static readonly string[] VideoExtensions =
     {
-        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".3gp",
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".3gp", ".ts",
     };
     public static readonly string[] DocumentExtensions =
     {
-        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".rtf", ".csv",
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".rtf", ".csv", ".cdr",
     };
     // Public Render backend used by installed PCs. LAN and localhost stay as fallbacks.
     public const string DefaultApiBaseUrl = "https://scholaxia1.onrender.com";
@@ -87,6 +89,10 @@ public static class SlConstants
     public const int PolicyReassertMs = 30000;
     public const int BootLockReassertMs = 300000;
 
+    /// <summary>Largest time gap counted in one timer step (reboot / sleep protection).</summary>
+    public const long TimerMaxStepSeconds = 6 * 3600;
+    public const int TimerPersistMs = 15000;
+
     public static readonly string[] PaymentDomains =
     {
         "checkout.paystack.com",
@@ -95,30 +101,53 @@ public static class SlConstants
     };
 
     /// <summary>
-    /// Explicitly blocked processes (without .exe) while a device is ACTIVE.
-    /// The process policy is default-deny, so this list is also a fast-path
-    /// block list for consoles, utilities, browsers, social apps and games.
+    /// Default web denylist while ACTIVE. Chrome URLBlocklist blocks these
+    /// domains and the hosts file maps them to 0.0.0.0 for other browsers and
+    /// apps. Admins can add more domains from the dashboard.
+    /// </summary>
+    public static readonly string[] DefaultBlockedDomains =
+    {
+        // Video and streaming
+        "youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com", "netflix.com",
+        "dailymotion.com", "twitch.tv", "tiktok.com",
+        // Social media
+        "facebook.com", "instagram.com", "x.com", "twitter.com", "snapchat.com", "reddit.com",
+        // Adult sites
+        "pornhub.com", "xvideos.com", "xnxx.com", "redtube.com", "onlyfans.com",
+        "stripchat.com", "chaturbate.com",
+    };
+
+    /// <summary>
+    /// Smart App-Restriction denylist (without .exe) while a device is ACTIVE.
+    /// Everything else (Office, CorelDRAW, PDF readers, File Explorer, Notepad,
+    /// documents) runs normally. Social, video, gaming and bypass tools listed
+    /// here are terminated when they start.
     /// </summary>
     public static readonly string[] BlockedProcesses =
     {
-        // Consoles, shells and system tools
+        // Bypass tools: shells, policy editors and process tools
         "cmd", "powershell", "pwsh", "powershell_ise", "wt", "WindowsTerminal", "conhost",
-        "taskmgr", "Taskmgr", "regedit", "reg", "mmc", "gpedit", "secpol", "compmgmt",
+        "taskmgr", "regedit", "reg", "mmc", "gpedit", "secpol", "compmgmt",
         "devmgmt", "msconfig", "control", "SystemSettings", "wscript", "cscript", "mshta",
         "rundll32", "wmic", "ProcessHacker", "procexp",
-        // Other browsers and network tools
+        // Other browsers and network bypass tools
         "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "tor",
         "AnyDesk", "TeamViewer", "NordVPN", "ExpressVPN", "ProtonVPN", "openvpn",
-        "wireguard", "tailscale", "ZeroTier",
-        // Social, chat, games, stores and media
-        "tiktok", "whatsapp", "discord", "telegram", "steam", "steamwebhelper",
-        "WinStore.App", "Microsoft.StorePurchaseApp", "ApplicationFrameHost",
-        "Cortana", "SearchApp", "GameBar", "Skype", "Teams", "ms-teams", "Zoom",
-        "VLC", "vlc", "obs64", "obs32", "Bandicam", "Camtasia", "ShareX",
-        // Video players and media apps blocked while ACTIVE
-        "wmplayer", "mpv", "mpc-hc", "mpc-be", "PotPlayerMini", "PotPlayerMini64",
+        "wireguard", "tailscale", "ZeroTier", "Psiphon", "HotspotShield",
+        // Social media and chat apps
+        "tiktok", "whatsapp", "discord", "telegram", "snapchat", "instagram", "facebook",
+        "messenger", "reddit", "signal", "viber", "line", "wechat", "qq", "kakaotalk",
+        "skype", "teams", "ms-teams", "zoom",
+        // Video, music and entertainment apps
+        "netflix", "primevideo", "disneyplus", "hulu", "spotify", "twitch",
+        "vlc", "wmplayer", "mpv", "mpc-hc", "mpc-be", "PotPlayerMini", "PotPlayerMini64",
         "KMPlayer", "GOM", "RealPlayer", "QuickTimePlayer", "Video.UI",
-        "Microsoft.Photos", "Photos", "Clipchamp", "Movies", "Films",
+        "Clipchamp", "Movies", "Films", "YouTube", "YouTubeMusic", "obs64", "obs32",
+        "Bandicam", "Camtasia", "ShareX",
+        // Gaming stores and launchers
+        "steam", "steamwebhelper", "epicgameslauncher", "battlenet", "riotclient",
+        "roblox", "robloxplayerbeta", "minecraft", "WinStore.App", "Microsoft.StorePurchaseApp",
+        "GameBar",
     };
 
     /// <summary>Keyboard behaviour blocked while ACTIVE (Ctrl+Shift+Alt+U stays open).</summary>
