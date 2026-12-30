@@ -2554,7 +2554,7 @@ tr:last-child td{border-bottom:none}
       busy($("bupGo"), true);
       cbtApi("/banks/import", { method: "POST", form: fd }).then(function (res) {
         closeModal();
-        toast("✅ " + (res.added || 0) + " question(s) uploaded" + (res.flagged ? " · " + res.flagged + " need an answer key" : ""));
+        toast("✅ " + (res.added || 0) + " new question(s)" + (res.updated ? " · " + res.updated + " updated" : "") + (res.skipped_duplicate ? " · " + res.skipped_duplicate + " duplicate(s) skipped" : "") + (res.flagged ? " · " + res.flagged + " need an answer key" : ""));
         openBank(bankId);
       }).catch(function (e) { busy($("bupGo"), false, "⬆ Upload questions"); mErr(errText(e)); });
     });

@@ -754,23 +754,89 @@ async def import_bank_questions(
         db.add(bank)
         await db.flush()
 
+    # Re-uploading the same file must not add a second copy of every question.
+    # Match on the same loose fingerprint as the guided upload
+    # (/bank-uploads/confirm): a question already in this bank is repaired in
+    # place or skipped, never duplicated.
+    from app.services.cbt_bank_import import normalize_question_text
+
+    def _shape(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+    existing_rows = (
+        await db.execute(select(SchoolExQuestion).where(SchoolExQuestion.bank_id == bank.id))
+    ).scalars().all()
+    by_norm: dict[str, SchoolExQuestion] = {}
+    by_shape: dict[str, SchoolExQuestion] = {}
+    for row in existing_rows:
+        n = normalize_question_text(row.question_text)
+        if n:
+            by_norm.setdefault(n, row)
+        s = _shape(row.question_text)
+        if s:
+            by_shape.setdefault(s, row)
+
+    added = updated = skipped = 0
+    seen: set[str] = set()
+    touched: list[SchoolExQuestion] = []
     for q in qs:
-        db.add(
-            SchoolExQuestion(
-                school_id=sid,
-                bank_id=bank.id,
-                question_text=q["question_text"],
-                option_a=q["option_a"],
-                option_b=q["option_b"],
-                option_c=q["option_c"],
-                option_d=q["option_d"],
-                correct_option=q["correct_option"],
-                question_type="mcq",
-                topic=q["topic"],
-                marks=max(1, min(int(q["marks"]), 100)),
-            )
+        norm = normalize_question_text(q["question_text"])
+        shape = _shape(q["question_text"])
+        if norm and norm in seen:
+            skipped += 1
+            continue
+        if norm:
+            seen.add(norm)
+        matched = by_norm.get(norm) if norm else None
+        if matched is None and shape:
+            matched = by_shape.get(shape)
+        if matched is not None:
+            changed = False
+            text = q["question_text"].strip()[:4000]
+            if text and text != (matched.question_text or ""):
+                matched.question_text = text
+                changed = True
+            for field in ("option_a", "option_b", "option_c", "option_d"):
+                val = (q.get(field) or "").strip()[:1000]
+                if val and val != (getattr(matched, field) or ""):
+                    setattr(matched, field, val)
+                    changed = True
+            if q["correct_option"] and q["correct_option"] != (matched.correct_option or ""):
+                matched.correct_option = q["correct_option"]
+                changed = True
+            if q.get("topic") and q["topic"] != (matched.topic or ""):
+                matched.topic = q["topic"]
+                changed = True
+            if changed:
+                updated += 1
+                touched.append(matched)
+            else:
+                skipped += 1
+            continue
+        new_row = SchoolExQuestion(
+            school_id=sid,
+            bank_id=bank.id,
+            question_text=q["question_text"].strip()[:4000],
+            option_a=q["option_a"],
+            option_b=q["option_b"],
+            option_c=q["option_c"],
+            option_d=q["option_d"],
+            correct_option=q["correct_option"],
+            question_type="mcq",
+            topic=q["topic"],
+            marks=max(1, min(int(q["marks"]), 100)),
         )
+        db.add(new_row)
+        if norm:
+            by_norm[norm] = new_row
+        if shape:
+            by_shape.setdefault(shape, new_row)
+        added += 1
     await db.flush()
+    if touched:
+        from app.services.bank_sync import sync_questions_to_papers
+
+        await sync_questions_to_papers(db, touched)
     bank_total = (
         await db.execute(
             select(func.count(SchoolExQuestion.id)).where(SchoolExQuestion.bank_id == bank.id)
@@ -781,7 +847,9 @@ async def import_bank_questions(
         "bank_id": str(bank.id),
         "bank_name": bank.name,
         "class_name": bank.class_name,
-        "added": len(qs),
+        "added": added,
+        "updated": updated,
+        "skipped_duplicate": skipped,
         "flagged": flagged,
         "bank_total": int(bank_total or 0),
     }
